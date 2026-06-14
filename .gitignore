@@ -1,0 +1,22 @@
+# Üretilen medya ve çıktılar
+assets/
+output/
+
+# Ortam ve gizli bilgiler
+.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+*.egg-info/
+
+# IDE
+.vscode/
+.idea/
+
+# Test dosyaları
+assets/test.png
