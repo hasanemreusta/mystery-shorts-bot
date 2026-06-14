@@ -5,7 +5,7 @@ import edge_tts
 
 DATA_PATH = os.path.join(os.path.dirname(__file__), "current_data.json")
 ASSETS_DIR = os.path.join(os.path.dirname(__file__), "..", "assets")
-VOICE = "tr-TR-AhmetNeural"
+VOICE = "en-US-GuyNeural"
 
 async def generate():
     os.makedirs(ASSETS_DIR, exist_ok=True)

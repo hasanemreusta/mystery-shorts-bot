@@ -39,7 +39,7 @@ def generate():
     scenes = data["scenes"]
     for scene in scenes:
         sid = scene["scene_id"]
-        prompt = scene["image_prompt"]
+        prompt = scene["image_prompt"] + ", 8k resolution, masterpiece, highly detailed, cinematic lighting, sharp focus, Unreal Engine 5 render"
         out_path = os.path.join(ASSETS_DIR, f"image_{sid}.png")
 
         print(f"\n[{sid}/{len(scenes)}] Görsel üretiliyor...")
