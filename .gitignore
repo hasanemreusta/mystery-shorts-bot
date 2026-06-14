@@ -1,9 +1,12 @@
 # Üretilen medya ve çıktılar
 assets/
 output/
+assets_archive/
 
 # Ortam ve gizli bilgiler
 .env
+scripts/client_secrets.json
+scripts/token.json
 
 # Python
 __pycache__/
