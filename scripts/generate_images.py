@@ -27,11 +27,11 @@ def crop_to_vertical(img):
 
 def generate():
     if not HF_TOKEN:
-        print("HATA: HF_TOKEN bulunamadı.")
+        print("ERROR: HF_TOKEN not found.")
         return
 
     os.makedirs(ASSETS_DIR, exist_ok=True)
-    client = InferenceClient(token=HF_TOKEN, provider="hf-inference")
+    client = InferenceClient(token=HF_TOKEN, provider="auto")
 
     with open(DATA_PATH, encoding="utf-8") as f:
         data = json.load(f)
@@ -42,7 +42,7 @@ def generate():
         prompt = scene["image_prompt"] + ", 8k resolution, masterpiece, highly detailed, cinematic lighting, sharp focus, Unreal Engine 5 render"
         out_path = os.path.join(ASSETS_DIR, f"image_{sid}.png")
 
-        print(f"\n[{sid}/{len(scenes)}] Görsel üretiliyor...")
+        print(f"\n[{sid}/{len(scenes)}] Generating image...")
         print(f"    {prompt[:90]}...")
 
         for attempt in range(3):
@@ -50,23 +50,23 @@ def generate():
                 img = client.text_to_image(
                     prompt,
                     model=MODEL,
-                    width=1024,
-                    height=1024,
+                    width=768,
+                    height=1344,
                 )
                 img = crop_to_vertical(img)
                 img.save(out_path, "PNG")
                 size = os.path.getsize(out_path)
-                print(f"    -> Kaydedildi: {out_path} ({size // 1024} KB)")
+                print(f"    -> Saved: {out_path} ({size // 1024} KB)")
                 break
             except Exception as e:
-                print(f"    Hata (deneme {attempt+1}/3): {e}")
+                print(f"    Error (attempt {attempt+1}/3): {e}")
                 if attempt < 2:
                     time.sleep(10)
         else:
-            print(f"    !! Sahne {sid} başarısız.")
+            print(f"    !! Scene {sid} failed.")
 
         time.sleep(3)
 
-    print("\nTüm görseller tamamlandı.")
+    print("\nAll images completed.")
 
 generate()
