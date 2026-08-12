@@ -1,0 +1,147 @@
+# Mystery Shorts Bot
+
+**An autonomous, multi-agent content pipeline that researches, writes, voices, illustrates, edits, and publishes "Historical Mysteries" YouTube Shorts / TikTok videos — end to end, with no human in the loop until final review.**
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/)
+
+---
+
+## What this is
+
+A single LLM orchestrator (this repo is designed to run under [Claude Code](https://claude.com/claude-code), driven by [`CLAUDE.md`](CLAUDE.md)) plans and executes a 7-stage content pipeline, delegating each stage to a specialized **agent** — a scoped, single-responsibility prompt with its own rules, inputs, and output contract. Every stage writes a physical artifact to disk before the next one is allowed to start, and a dedicated QA gate can reject and re-run any stage that produces bad output.
+
+The result, on a good run: a fully-edited 40-55 second vertical video — karaoke-style word-highlighted subtitles, Ken Burns camera motion, procedurally synthesized sound effects, background music, cinematic color grading — uploaded to YouTube as an unlisted/private Short, ready for human review before going public.
+
+This project exists as a portfolio piece demonstrating **practical multi-agent orchestration**: how to decompose a creative, multi-modal production pipeline (text → speech → images → video → publishing) into agents with clean interfaces, verifiable outputs, and a human-in-the-loop safety gate at the point that matters (publishing).
+
+## Pipeline architecture
+
+```mermaid
+flowchart TD
+    O["Orchestrator (CLAUDE.md)"] --> A1
+    A1["01 · Content Agent<br/>writes the 5-scene script"] --> A7
+    A7["07 · NLP Optimizer<br/>sharpens the hook & pacing"] --> A2
+    A2["02 · Asset Agent<br/>TTS voiceover + AI images"] --> A5
+    A5{"05 · QA Agent<br/>duration & format checks"}
+    A5 -- fail --> A2
+    A5 -- pass --> A3
+    A3["03 · Editor Agent<br/>Whisper subtitles, SFX, BGM, render"] --> A6
+    A6["06 · Cross-Platform Agent<br/>YouTube + TikTok metadata"] --> A4
+    A4["04 · Publisher Agent<br/>uploads as Private"]
+    A4 --> H["👤 Human review → make Public"]
+```
+
+| # | Agent | Input → Output | Script |
+|---|-------|-----------------|--------|
+| 1 | [Content Agent](agents/01_content_agent.md) | topic idea → `scripts/current_data.json` (5-scene script) | — (LLM-authored) |
+| 2 | [NLP Optimizer](agents/07_nlp_optimizer_agent.md) | raw script → sharpened hook + tightened pacing | — (LLM-authored) |
+| 3 | [Asset Agent](agents/02_asset_agent.md) | script → narration audio + scene images | `generate_audio.py`, `generate_images.py`, `generate_images_fallback.py` |
+| 4 | [QA Agent](agents/05_qa_agent.md) | assets → pass/fail report | `qa_check.py` |
+| 5 | [Editor Agent](agents/03_editor_agent.md) | assets → final `.mp4` | `build_video.py`, `verify_mp4.py` |
+| 6 | [Cross-Platform Agent](agents/06_cross_platform_agent.md) | script + video → `scripts/platform_metadata.json` | — (LLM-authored) |
+| 7 | [Publisher Agent](agents/04_publisher_agent.md) | video + metadata → uploaded Short | `upload_video.py` |
+
+## The "quality engine" inside the Editor Agent
+
+The bulk of the interesting engineering lives in [`scripts/build_video.py`](scripts/build_video.py):
+
+- **Karaoke subtitles** — `openai-whisper` extracts word-level timestamps from each narration clip; consecutive words are grouped into 2-3 word chunks, rendered in white, with the currently-spoken word highlighted yellow.
+- **Ken Burns motion** — every still image is rendered 18% oversized and cropped through an eased (`smoothstep`) pan/zoom/shake window, so nothing ever looks like a static slide, and pans never stretch the source image.
+- **Procedural SFX synthesis** — thunder, heartbeat, wind, glitch, drone, bell, footsteps, creaky door, and whoosh are all synthesized from scratch with NumPy (band-passed noise, detuned sine layers, envelope shaping) — no sample library required.
+- **Cinematic color grading** — an automatic S-curve contrast + desaturation + cooled-shadow grade is applied to every scene, with an optional stronger teal cast for `[COLD]`-tagged scenes.
+- **Atmospheric filters** — vignette, film grain, and cold-grade are composited per-scene based on tags chosen by the Content Agent.
+
+All of this is driven entirely by tags (`sfx_tag`, `camera_motion`, `visual_filter`, `tts_rate`) that the Content Agent chooses per-scene when it writes the script — the editor is a deterministic renderer, the creative decisions happen upstream in the LLM stage.
+
+## Tech stack
+
+| Concern | Tool |
+|---|---|
+| Orchestration | Claude Code (`CLAUDE.md` + `agents/*.md`) |
+| Text-to-speech | [edge-tts](https://github.com/rany2/edge-tts) (`en-US-ChristopherNeural`) |
+| Image generation | Hugging Face Inference API (`FLUX.1-schnell`), with a [pollinations.ai](https://pollinations.ai) fallback |
+| Transcription / word timing | [openai-whisper](https://github.com/openai/whisper) |
+| Video composition | [MoviePy](https://github.com/Zulko/moviepy) + NumPy + Pillow |
+| Publishing | YouTube Data API v3 (`google-api-python-client`, OAuth 2.0) |
+
+## Getting started
+
+### Prerequisites
+- Python 3.11+
+- `ffmpeg` available on your `PATH` (or set `FFMPEG_BIN_DIR` in `.env`)
+- A [Hugging Face](https://huggingface.co/settings/tokens) access token
+- A Google Cloud project with the **YouTube Data API v3** enabled and an OAuth 2.0 **Desktop app** client (`client_secrets.json`)
+
+### Install
+
+```bash
+git clone https://github.com/hasanemreusta/mystery-shorts-bot.git
+cd mystery-shorts-bot
+pip install -r requirements.txt
+cp .env.example .env   # then fill in HF_TOKEN
+```
+
+Place your downloaded OAuth client file at `scripts/client_secrets.json` (git-ignored, never commit this).
+
+### Run a stage manually
+
+Each stage is a standalone script that reads/writes `scripts/current_data.json`. See [`examples/current_data.example.json`](examples/current_data.example.json) for the schema the Content Agent produces.
+
+```bash
+python scripts/generate_audio.py      # narration -> assets/audio_*.mp3
+python scripts/generate_images.py     # scene art -> assets/image_*.png
+python scripts/qa_check.py            # pass/fail report
+python scripts/build_video.py         # -> output/final_short.mp4
+python scripts/verify_mp4.py output/final_short.mp4
+python scripts/upload_video.py        # uploads as Private
+```
+
+### Run the full pipeline
+
+The intended usage is to hand [`CLAUDE.md`](CLAUDE.md) to Claude Code as project instructions and let the orchestrator drive all 7 agents end to end — it will pick an unused topic, write the script, generate media, gate on QA, edit, and upload, writing every intermediate artifact to disk along the way.
+
+## Project structure
+
+```
+.
+├── CLAUDE.md                    # orchestrator instructions (auto-loaded by Claude Code)
+├── agents/                      # one scoped prompt per pipeline stage
+├── examples/                    # sample current_data.json / platform_metadata.json
+├── scripts/                     # the deterministic Python side of each agent
+│   ├── generate_audio.py
+│   ├── generate_images.py
+│   ├── generate_images_fallback.py
+│   ├── qa_check.py
+│   ├── build_video.py
+│   ├── verify_mp4.py
+│   └── upload_video.py
+├── requirements.txt
+└── .env.example
+```
+
+Generated at runtime and never committed: `assets/`, `output/`, `assets_archive/`, `scripts/current_data.json`, `scripts/platform_metadata.json` (see [`.gitignore`](.gitignore)).
+
+## Design notes
+
+**Why agents instead of one big prompt.** Each stage in `agents/*.md` is narrow and single-responsibility: it knows its inputs, its output contract, and nothing else. A failure (an image API returning 402, a render producing a truncated `.mp4`) is attributable to exactly one stage. Stages are independently improvable — the Editor Agent's rendering logic has gone through several iterations without touching how scripts are written, because the interface between stages is a stable JSON file (`scripts/current_data.json`), not shared in-process state. And it creates a natural place for a quality gate: the QA Agent sits between asset generation and the (slow, expensive) video render specifically so a bad TTS clip or malformed image never wastes a 10+ minute render.
+
+**Failure philosophy: never destroy a good state.** Two rules the orchestrator enforces on every run: (1) never overwrite a ready-but-unpublished render — if `output/final_short.mp4` already passed QA but couldn't be uploaded (e.g. an expired OAuth token), the next run must not regenerate new content over it; and (2) never upload an unverified file — `verify_mp4.py` runs a real ffmpeg decode pass before every upload, so a file with a missing `moov atom` (the signature of a render interrupted mid-write) fails loudly here instead of silently reaching YouTube as a broken video.
+
+**Per-scene retries, not per-run retries.** Image generation is the flakiest step (rate limits, transient errors from the inference API). Rather than retrying the whole pipeline, `generate_images.py` retries each scene independently before falling back to a keyless provider (`generate_images_fallback.py`) for just the scenes that failed — so one flaky scene never wastes the four that already succeeded.
+
+**Topic memory lives outside the repo.** The orchestrator is expected to consult a persistent record of previously-produced topics before picking a new one, so the channel never repeats a story. That record is intentionally kept outside version control — it's operational state about *this specific channel's* publishing history, not source code. Anyone forking this repo for their own channel starts with no history and should wire up their own equivalent (a database, a flat file, a memory tool — the pipeline doesn't care how it's stored, only that a check happens before Stage 1).
+
+## Known limitations & lessons learned
+
+- **OAuth in "Testing" mode expires fast.** Until the Google Cloud OAuth consent screen is promoted to "Production," refresh tokens issued to this app's client expire every few days, even with `access_type=offline`. `InstalledAppFlow.run_local_server()` — the standard desktop OAuth flow — requires an interactive browser, so a headless/scheduled run has no way to recover from this on its own. The pipeline's response is intentionally conservative: detect the `invalid_grant` failure, stop before touching any files, and report that a human needs to re-authorize — it never retries blindly, regenerates content "to make progress," or archives anything until a real upload has succeeded.
+- **The publish step is intentionally never fully autonomous.** Every upload is forced to `privacyStatus: private` — a human always reviews before a video goes public. `upload_video.py` also only requests the narrow `youtube.upload` OAuth scope, not full account access.
+
+## Roadmap
+
+- Move scheduled runs off a local machine onto a small always-on server or CI runner — blocked on solving the OAuth-in-a-headless-environment problem above (likely: promote the app to Production, mint a long-lived refresh token once interactively, store it as an encrypted secret).
+- Containerize the pipeline (Dockerfile) once the above is settled.
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).

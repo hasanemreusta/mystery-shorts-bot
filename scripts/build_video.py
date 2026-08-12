@@ -1,9 +1,15 @@
 import json
 import os
-import sys
 
-FFMPEG_BIN = r"C:\Users\hasan\ffmpeg\ffmpeg-8.1.1-essentials_build\bin"
-if os.path.isdir(FFMPEG_BIN) and FFMPEG_BIN not in os.environ.get("PATH", ""):
+from dotenv import load_dotenv
+
+load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
+
+# Optional: point at a local ffmpeg build via .env (FFMPEG_BIN_DIR=...) if
+# ffmpeg isn't already on PATH. imageio-ffmpeg (a moviepy dependency) ships
+# its own ffmpeg binary, so this is usually not required.
+FFMPEG_BIN = os.getenv("FFMPEG_BIN_DIR", "")
+if FFMPEG_BIN and os.path.isdir(FFMPEG_BIN) and FFMPEG_BIN not in os.environ.get("PATH", ""):
     os.environ["PATH"] = FFMPEG_BIN + os.pathsep + os.environ["PATH"]
 
 import numpy as np
@@ -12,6 +18,7 @@ import whisper
 from moviepy import (
     ImageClip, AudioFileClip, VideoClip, TextClip, ColorClip,
     CompositeVideoClip, CompositeAudioClip, concatenate_videoclips, vfx, afx,
+    AudioArrayClip,
 )
 
 DATA_PATH = os.path.join(os.path.dirname(__file__), "current_data.json")
@@ -22,14 +29,24 @@ OUTPUT_PATH = os.path.join(OUTPUT_DIR, "final_short.mp4")
 W, H, FPS = 1080, 1920, 30
 CROSSFADE = 0.2
 TAIL_FADE = 1.5
-ZOOM_PER_SEC = 0.02
-SUB_FONT = r"C:\Windows\Fonts\impact.ttf"
+OVERSCAN = 1.18          # motion headroom: base image rendered 18 % larger
+ZOOM_RANGE = 0.14        # zoom motions travel between 1.0x and 1.14x
+# Bold display font for karaoke subtitles. Defaults to Windows' bundled
+# Impact; override with SUBTITLE_FONT_PATH in .env on Linux/macOS (e.g. a
+# downloaded Anton/Bebas Neue/Impact-alike .ttf).
+SUB_FONT = os.getenv("SUBTITLE_FONT_PATH", r"C:\Windows\Fonts\impact.ttf")
 SUB_CHUNK_SIZE = 3
 SUB_Y_RATIO = 0.70
+SUB_FONT_SIZE = 92
+SUB_MAX_WIDTH = int(W * 0.92)
+SUB_WORD_GAP = 22
 
 BG_MUSIC_PATH = os.path.join(ASSETS_DIR, "bg_music.mp3")
 BG_MUSIC_URL = "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Myst%20on%20the%20Moor.mp3"
 BG_MUSIC_VOLUME = 0.1
+
+SFX_SR = 44100
+SFX_MASTER_VOLUME = 0.35
 
 
 def ensure_bg_music():
@@ -43,18 +60,330 @@ def ensure_bg_music():
     print(f"  -> saved {os.path.getsize(BG_MUSIC_PATH) // 1024} KB")
 
 
-def ken_burns(img_path, duration):
-    base = np.array(Image.open(img_path).convert("RGB").resize((W, H), Image.LANCZOS))
+# ---------------------------------------------------------------------------
+# SFX synthesis
+# ---------------------------------------------------------------------------
+
+def _bandpass(x, lo, hi):
+    """FFT brick-wall band-pass."""
+    spec = np.fft.rfft(x)
+    freqs = np.fft.rfftfreq(len(x), 1.0 / SFX_SR)
+    spec[(freqs < lo) | (freqs > hi)] = 0
+    return np.fft.irfft(spec, len(x)).astype(np.float32)
+
+
+def _fade_edges(x, fade_sec=0.05):
+    n = min(int(fade_sec * SFX_SR), len(x) // 4)
+    if n > 0:
+        x[:n] *= np.linspace(0, 1, n)
+        x[-n:] *= np.linspace(1, 0, n)
+    return x
+
+
+def _thunder(duration):
+    n = int(SFX_SR * duration)
+    t = np.linspace(0, duration, n, endpoint=False)
+    # Deep rumble: brown noise, low-passed, long decay
+    brown = np.cumsum(np.random.randn(n)).astype(np.float32)
+    brown -= brown.mean()
+    rumble = _bandpass(brown, 25, 220) * np.exp(-t * 1.1)
+    # Sub-bass body
+    sub = np.sin(2 * np.pi * 42 * t) * np.exp(-t * 1.6) * 0.5
+    # Initial crack: short bright noise burst
+    crack = _bandpass(np.random.randn(n).astype(np.float32), 900, 6500)
+    crack *= np.exp(-t * 26.0)
+    mix = rumble / (np.abs(rumble).max() + 1e-9) + sub + crack / (np.abs(crack).max() + 1e-9) * 0.55
+    return mix
+
+
+def _heartbeat(duration):
+    n = int(SFX_SR * duration)
+    audio = np.zeros(n, dtype=np.float32)
+    period = 0.82  # ~73 bpm
+    beat_start = 0.0
+    while beat_start + 0.4 < duration:
+        for offset, freq, amp in [(0.0, 58, 1.0), (0.16, 46, 0.65)]:  # lub, dub
+            idx = int((beat_start + offset) * SFX_SR)
+            plen = int(0.11 * SFX_SR)
+            if idx + plen > n:
+                continue
+            pt = np.linspace(0, 1, plen)
+            pulse = np.sin(2 * np.pi * freq * pt * 0.11) * np.exp(-pt * 7) * amp
+            audio[idx:idx + plen] += pulse.astype(np.float32)
+        beat_start += period
+    return audio
+
+
+def _wind(duration):
+    n = int(SFX_SR * duration)
+    t = np.linspace(0, duration, n, endpoint=False)
+    noise = np.random.randn(n).astype(np.float32)
+    body = _bandpass(noise, 120, 900)
+    # Slow gusting: two offset LFOs
+    lfo = 0.55 + 0.45 * np.sin(2 * np.pi * 0.22 * t) * np.sin(2 * np.pi * 0.13 * t + 1.3)
+    return _fade_edges(body * lfo.astype(np.float32), 0.4)
+
+
+def _creaky_door(duration):
+    n = int(SFX_SR * duration)
+    t = np.linspace(0, duration, n, endpoint=False)
+    # Stick-slip: base tone with random-walk pitch wobble + rough harmonics
+    wobble = np.cumsum(np.random.randn(n)).astype(np.float32)
+    wobble = wobble / (np.abs(wobble).max() + 1e-9) * 30
+    freq = 95 + 55 * (t / duration) + wobble
+    phase = 2 * np.pi * np.cumsum(freq) / SFX_SR
+    tone = np.sin(phase) + 0.5 * np.sin(2 * phase) + 0.25 * np.sin(3 * phase)
+    grit = 1.0 + 0.35 * np.random.randn(n).astype(np.float32)
+    return (tone * grit * np.exp(-t * 1.4)).astype(np.float32)
+
+
+def _glitch(duration):
+    n = int(SFX_SR * duration)
+    audio = np.zeros(n, dtype=np.float32)
+    rng = np.random.default_rng(7)
+    for _ in range(6):
+        start = int(rng.uniform(0, 0.45) * SFX_SR)
+        blen = int(rng.uniform(0.02, 0.08) * SFX_SR)
+        if start + blen > n:
+            continue
+        # Bit-crushed noise burst
+        burst = rng.choice(np.array([-0.6, -0.2, 0.2, 0.6], dtype=np.float32), blen)
+        audio[start:start + blen] += burst
+        # Tonal blip on top
+        bt = np.linspace(0, blen / SFX_SR, blen)
+        audio[start:start + blen] += (np.sin(2 * np.pi * rng.uniform(500, 2400) * bt) * 0.3).astype(np.float32)
+    return audio
+
+
+def _whoosh(duration):
+    n = int(SFX_SR * duration)
+    t = np.linspace(0, duration, n, endpoint=False)
+    noise = np.random.randn(n).astype(np.float32)
+    # Rising band sweep via crossfading two bands
+    low = _bandpass(noise, 200, 900)
+    high = _bandpass(noise, 900, 4200)
+    p = t / duration
+    envelope = np.sin(np.pi * np.clip(p, 0, 1)) ** 1.5
+    return ((low * (1 - p) + high * p) * envelope).astype(np.float32)
+
+
+def _drone(duration):
+    n = int(SFX_SR * duration)
+    t = np.linspace(0, duration, n, endpoint=False)
+    # Detuned low sines beating against each other — ominous pedal tone
+    tone = (
+        np.sin(2 * np.pi * 55.0 * t)
+        + np.sin(2 * np.pi * 55.7 * t) * 0.8
+        + np.sin(2 * np.pi * 82.5 * t) * 0.45
+        + np.sin(2 * np.pi * 110.6 * t) * 0.2
+    )
+    tremolo = 0.8 + 0.2 * np.sin(2 * np.pi * 0.35 * t)
+    return _fade_edges((tone * tremolo).astype(np.float32), 0.6)
+
+
+def _bell(duration):
+    n = int(SFX_SR * duration)
+    t = np.linspace(0, duration, n, endpoint=False)
+    f0 = 196.0
+    audio = np.zeros(n, dtype=np.float32)
+    # Inharmonic partials of a struck bell, each decaying at its own rate
+    for ratio, amp, decay in [(1.0, 1.0, 1.2), (2.76, 0.55, 1.9), (5.40, 0.3, 2.8), (8.93, 0.15, 4.0)]:
+        audio += (np.sin(2 * np.pi * f0 * ratio * t) * amp * np.exp(-t * decay)).astype(np.float32)
+    return audio
+
+
+def _footsteps(duration):
+    n = int(SFX_SR * duration)
+    audio = np.zeros(n, dtype=np.float32)
+    step_t = 0.15
+    while step_t + 0.15 < duration:
+        idx = int(step_t * SFX_SR)
+        plen = int(0.09 * SFX_SR)
+        if idx + plen > n:
+            break
+        thump = _bandpass(np.random.randn(plen).astype(np.float32), 40, 320)
+        thump *= np.exp(-np.linspace(0, 9, plen))
+        audio[idx:idx + plen] += thump / (np.abs(thump).max() + 1e-9)
+        step_t += 0.48
+    return audio
+
+
+# (generator, is_sustained, relative_volume)
+SFX_LIBRARY = {
+    "[THUNDER]":     (_thunder,     False, 1.0),
+    "[HEARTBEAT]":   (_heartbeat,   True,  1.0),
+    "[WIND]":        (_wind,        True,  0.7),
+    "[CREAKY_DOOR]": (_creaky_door, False, 0.6),
+    "[GLITCH]":      (_glitch,      False, 0.8),
+    "[WHOOSH]":      (_whoosh,      False, 0.9),
+    "[DRONE]":       (_drone,       True,  0.55),
+    "[BELL]":        (_bell,        False, 0.7),
+    "[FOOTSTEPS]":   (_footsteps,   True,  0.8),
+}
+
+
+def make_sfx_clip(sfx_tag, scene_duration):
+    """Synthesize a layered SFX clip for the given tag.
+
+    Sustained tags (wind, drone, heartbeat...) span the whole scene;
+    transient ones (thunder, whoosh...) play once at scene start.
+    """
+    tag = (sfx_tag or "").strip().upper()
+    entry = SFX_LIBRARY.get(tag)
+    if entry is None:
+        return None
+    generator, sustained, rel_vol = entry
+    duration = scene_duration if sustained else min(scene_duration, 3.0)
+    audio = generator(duration)
+
+    peak = np.max(np.abs(audio))
+    if peak > 0:
+        audio = audio / peak * SFX_MASTER_VOLUME * rel_vol
+    stereo = np.column_stack([audio, audio])
+    return AudioArrayClip(stereo, fps=SFX_SR).with_duration(duration)
+
+
+# ---------------------------------------------------------------------------
+# Visuals
+# ---------------------------------------------------------------------------
+
+def _smoothstep(p):
+    p = np.clip(p, 0.0, 1.0)
+    return p * p * (3 - 2 * p)
+
+
+def _cinematic_grade(arr, cold=False):
+    """Baseline grade for every scene: gentle S-curve contrast, slight
+    desaturation, cooled shadows. `cold` pushes a stronger teal cast."""
+    x = arr.astype(np.float32) / 255.0
+    x = np.clip((x - 0.5) * 1.12 + 0.5, 0.0, 1.0)
+    gray = x.mean(axis=2, keepdims=True)
+    x = x * 0.88 + gray * 0.12
+    shadow = 1.0 - gray[..., 0]
+    x[..., 2] = np.clip(x[..., 2] + shadow * (0.10 if cold else 0.035), 0, 1)
+    x[..., 0] = np.clip(x[..., 0] - shadow * (0.06 if cold else 0.02), 0, 1)
+    if cold:
+        x[..., 1] = np.clip(x[..., 1] + shadow * 0.03, 0, 1)
+    return (x * 255.0).astype(np.uint8)
+
+
+def make_scene_clip(img_path, duration, motion_tag="[ZOOM_IN]", filter_tag="[NONE]"):
+    """Video clip with eased camera motion, color grade and visual filter."""
+    ftag = (filter_tag or "[NONE]").strip().upper()
+    mtag = (motion_tag or "[ZOOM_IN]").strip().upper()
+
+    # Oversized base gives crop headroom for pans/shake without stretching
+    bw, bh = int(W * OVERSCAN), int(H * OVERSCAN)
+    base = np.array(Image.open(img_path).convert("RGB").resize((bw, bh), Image.LANCZOS))
+    base = _cinematic_grade(base, cold=(ftag == "[COLD]"))
+    base_img = Image.fromarray(base)
+    max_dx, max_dy = bw - W, bh - H
+
+    vignette_mask = None
+    if ftag == "[VIGNETTE]":
+        y_idx, x_idx = np.ogrid[:H, :W]
+        cx, cy = W / 2.0, H / 2.0
+        dist = np.sqrt(((x_idx - cx) / (W * 0.5)) ** 2 + ((y_idx - cy) / (H * 0.5)) ** 2)
+        vignette_mask = np.clip(1.0 - (dist - 0.45) * 1.6, 0.0, 1.0)[:, :, np.newaxis]
+        vignette_mask = vignette_mask.astype(np.float32)
+
     def make_frame(t):
-        z = 1.0 + ZOOM_PER_SEC * t
-        new_w = int(W / z)
-        new_h = int(H / z)
-        left = (W - new_w) // 2
-        top = (H - new_h) // 2
-        pil = Image.fromarray(base).crop((left, top, left + new_w, top + new_h))
-        pil = pil.resize((W, H), Image.LANCZOS)
-        return np.array(pil)
+        progress = _smoothstep(t / max(duration, 1e-6))
+
+        if mtag == "[PAN_RIGHT]":
+            left, top = int(max_dx * progress), max_dy // 2
+            frame = base_img.crop((left, top, left + W, top + H))
+        elif mtag == "[PAN_LEFT]":
+            left, top = int(max_dx * (1 - progress)), max_dy // 2
+            frame = base_img.crop((left, top, left + W, top + H))
+        elif mtag == "[TILT_DOWN]":
+            left, top = max_dx // 2, int(max_dy * progress)
+            frame = base_img.crop((left, top, left + W, top + H))
+        elif mtag == "[SHAKE]":
+            # Handheld unease: layered incommensurate sines ≈ organic jitter
+            dx = 7 * np.sin(2 * np.pi * 1.7 * t) + 4 * np.sin(2 * np.pi * 4.3 * t + 1.1)
+            dy = 6 * np.sin(2 * np.pi * 2.1 * t + 0.5) + 4 * np.sin(2 * np.pi * 3.7 * t)
+            left = int(np.clip(max_dx / 2 + dx, 0, max_dx))
+            top = int(np.clip(max_dy / 2 + dy, 0, max_dy))
+            frame = base_img.crop((left, top, left + W, top + H))
+        else:
+            # [ZOOM_IN] / [ZOOM_OUT] — eased Ken Burns
+            z_p = progress if mtag != "[ZOOM_OUT]" else 1.0 - progress
+            z = 1.0 + ZOOM_RANGE * z_p
+            cw, ch = int(bw / z), int(bh / z)
+            left, top = (bw - cw) // 2, (bh - ch) // 2
+            frame = base_img.crop((left, top, left + cw, top + ch)).resize((W, H), Image.LANCZOS)
+
+        if frame.size != (W, H):
+            frame = frame.resize((W, H), Image.LANCZOS)
+        arr = np.array(frame, dtype=np.float32)
+
+        if ftag == "[VIGNETTE]" and vignette_mask is not None:
+            arr *= vignette_mask
+        elif ftag == "[FILM_GRAIN]":
+            noise = np.random.uniform(-18.0, 18.0, arr.shape).astype(np.float32)
+            arr += noise
+
+        return np.clip(arr, 0, 255).astype(np.uint8)
+
     return VideoClip(make_frame, duration=duration).with_fps(FPS)
+
+
+# ---------------------------------------------------------------------------
+# Subtitles — karaoke style (chunk in white, active word lights up yellow)
+# ---------------------------------------------------------------------------
+
+def _render_word(token, font_size, color):
+    return TextClip(
+        font=SUB_FONT,
+        text=token,
+        font_size=font_size,
+        color=color,
+        stroke_color="black",
+        stroke_width=4,
+        margin=(8, 12),
+    )
+
+
+def _karaoke_chunk(chunk, scene_start):
+    """One subtitle chunk laid out word-by-word so the currently spoken
+    word can be highlighted. Returns a list of TextClips."""
+    tokens = [tok.upper() for tok, _, _ in chunk]
+    chunk_start = scene_start + chunk[0][1]
+    chunk_end = scene_start + chunk[-1][2]
+    if chunk_end <= chunk_start:
+        return []
+
+    font_size = SUB_FONT_SIZE
+    white = [_render_word(tok, font_size, "white") for tok in tokens]
+    total_w = sum(c.w for c in white) + SUB_WORD_GAP * (len(white) - 1)
+    if total_w > SUB_MAX_WIDTH:
+        font_size = max(48, int(font_size * SUB_MAX_WIDTH / total_w))
+        white = [_render_word(tok, font_size, "white") for tok in tokens]
+        total_w = sum(c.w for c in white) + SUB_WORD_GAP * (len(white) - 1)
+
+    y_pos = int(H * SUB_Y_RATIO)
+    x = (W - total_w) // 2
+    clips = []
+    for i, (clip, (_, w_start, w_end)) in enumerate(zip(white, chunk)):
+        pos = (x, y_pos)
+        clips.append(
+            clip.with_start(chunk_start)
+                .with_duration(chunk_end - chunk_start)
+                .with_position(pos)
+        )
+        # Highlight: hold until the next word starts so there is no flicker
+        hi_start = scene_start + w_start
+        hi_end = scene_start + (chunk[i + 1][1] if i + 1 < len(chunk) else w_end)
+        if hi_end > hi_start:
+            clips.append(
+                _render_word(tokens[i], font_size, "yellow")
+                .with_start(hi_start)
+                .with_duration(hi_end - hi_start)
+                .with_position(pos)
+            )
+        x += clip.w + SUB_WORD_GAP
+    return clips
 
 
 def subtitle_clips(audio_path, scene_start, scene_duration, model):
@@ -65,32 +394,21 @@ def subtitle_clips(audio_path, scene_start, scene_duration, model):
             token = w["word"].strip()
             if not token:
                 continue
-            words.append((token, max(0.0, float(w["start"])), min(scene_duration, float(w["end"]))))
+            words.append((
+                token,
+                max(0.0, float(w["start"])),
+                min(scene_duration, float(w["end"])),
+            ))
 
     clips = []
-    y_pos = int(H * SUB_Y_RATIO)
     for i in range(0, len(words), SUB_CHUNK_SIZE):
-        chunk = words[i:i + SUB_CHUNK_SIZE]
-        text = " ".join(t for t, _, _ in chunk).upper()
-        start = chunk[0][1]
-        end = chunk[-1][2]
-        if end <= start:
-            continue
-        txt = TextClip(
-            font=SUB_FONT,
-            text=text,
-            font_size=95,
-            color="yellow",
-            stroke_color="black",
-            stroke_width=3,
-            method="caption",
-            size=(int(W * 0.85), None),
-            text_align="center",
-            margin=(20, 20),
-        ).with_start(scene_start + start).with_duration(end - start).with_position(("center", y_pos))
-        clips.append(txt)
+        clips.extend(_karaoke_chunk(words[i: i + SUB_CHUNK_SIZE], scene_start))
     return clips
 
+
+# ---------------------------------------------------------------------------
+# Build
+# ---------------------------------------------------------------------------
 
 def build():
     os.makedirs(OUTPUT_DIR, exist_ok=True)
@@ -112,31 +430,49 @@ def build():
             print(f"!! Missing assets for scene {sid}")
             continue
 
-        audio = AudioFileClip(audio_path)
-        duration = audio.duration
-        print(f"[{sid}/5] {duration:.2f}s — transcribing...")
+        motion_tag = scene.get("camera_motion", "[ZOOM_IN]")
+        filter_tag = scene.get("visual_filter", "[NONE]")
+        sfx_tag = scene.get("sfx_tag", "")
 
-        video = ken_burns(img_path, duration).with_audio(audio)
+        tts_audio = AudioFileClip(audio_path)
+        duration = tts_audio.duration
+        print(f"[{sid}/{len(data['scenes'])}] {duration:.2f}s | motion={motion_tag} filter={filter_tag} sfx={sfx_tag}")
+
+        video = make_scene_clip(img_path, duration, motion_tag, filter_tag)
+
+        sfx = make_sfx_clip(sfx_tag, duration)
+        if sfx is not None:
+            scene_audio = CompositeAudioClip([tts_audio, sfx.with_start(0)])
+        else:
+            scene_audio = tts_audio
+
+        video = video.with_audio(scene_audio)
+
         if sid > 1:
             video = video.with_effects([vfx.CrossFadeIn(CROSSFADE)])
         scene_videos.append(video)
 
+        print(f"    Transcribing for subtitles...")
         all_subs.extend(subtitle_clips(audio_path, cursor, duration, model))
         cursor += duration - (CROSSFADE if sid > 1 else 0)
 
-    print(f"\nCompositing {len(scene_videos)} scenes + {len(all_subs)} word clips...")
+    print(f"\nCompositing {len(scene_videos)} scenes + {len(all_subs)} subtitle clips...")
     base_track = concatenate_videoclips(scene_videos, method="compose", padding=-CROSSFADE)
 
     tail = ColorClip(size=(W, H), color=(0, 0, 0), duration=TAIL_FADE).with_fps(FPS)
     full_base = concatenate_videoclips([base_track, tail], method="compose")
 
-    final = CompositeVideoClip([full_base, *all_subs], size=(W, H)).with_duration(full_base.duration)
+    final = CompositeVideoClip([full_base, *all_subs], size=(W, H)).with_duration(
+        full_base.duration
+    )
 
     ensure_bg_music()
     narration = final.audio
     bgm = AudioFileClip(BG_MUSIC_PATH).with_effects([
         afx.MultiplyVolume(BG_MUSIC_VOLUME),
         afx.AudioLoop(duration=final.duration),
+        afx.AudioFadeIn(1.0),
+        afx.AudioFadeOut(TAIL_FADE),
     ])
     final = final.with_audio(CompositeAudioClip([narration, bgm]))
 
