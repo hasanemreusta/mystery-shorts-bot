@@ -8,6 +8,9 @@ assets_archive/
 scripts/current_data.json
 scripts/platform_metadata.json
 
+# Auto-created ffmpeg shim (see build_video.py)
+scripts/.ffmpeg_shim/
+
 # Environment & secrets
 .env
 scripts/client_secrets.json

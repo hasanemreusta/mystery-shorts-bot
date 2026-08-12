@@ -1,16 +1,36 @@
 import json
 import os
+import shutil
 
 from dotenv import load_dotenv
 
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
 
-# Optional: point at a local ffmpeg build via .env (FFMPEG_BIN_DIR=...) if
-# ffmpeg isn't already on PATH. imageio-ffmpeg (a moviepy dependency) ships
-# its own ffmpeg binary, so this is usually not required.
+# whisper shells out to a literal "ffmpeg" on PATH (unlike moviepy, which
+# resolves its own binary internally), so PATH must have a working ffmpeg.
+# Priority: explicit .env override -> whatever's already on PATH -> the
+# ffmpeg binary imageio-ffmpeg already bundles (it's a hard dependency of
+# moviepy/verify_mp4.py, so this fallback needs no extra setup).
 FFMPEG_BIN = os.getenv("FFMPEG_BIN_DIR", "")
-if FFMPEG_BIN and os.path.isdir(FFMPEG_BIN) and FFMPEG_BIN not in os.environ.get("PATH", ""):
-    os.environ["PATH"] = FFMPEG_BIN + os.pathsep + os.environ["PATH"]
+if FFMPEG_BIN and os.path.isdir(FFMPEG_BIN):
+    if FFMPEG_BIN not in os.environ.get("PATH", ""):
+        os.environ["PATH"] = FFMPEG_BIN + os.pathsep + os.environ["PATH"]
+elif shutil.which("ffmpeg") is None:
+    # imageio-ffmpeg's bundled binary isn't literally named "ffmpeg(.exe)"
+    # (e.g. ffmpeg-win-x86_64-v7.1.exe), so PATH alone won't help whisper
+    # find it. Hardlink it once under a canonical name and put that on PATH.
+    import imageio_ffmpeg
+    src = imageio_ffmpeg.get_ffmpeg_exe()
+    shim_dir = os.path.join(os.path.dirname(__file__), ".ffmpeg_shim")
+    shim_name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    shim_path = os.path.join(shim_dir, shim_name)
+    if not os.path.exists(shim_path):
+        os.makedirs(shim_dir, exist_ok=True)
+        try:
+            os.link(src, shim_path)  # hardlink: instant, no extra disk space
+        except OSError:
+            shutil.copy2(src, shim_path)  # cross-device fallback
+    os.environ["PATH"] = shim_dir + os.pathsep + os.environ.get("PATH", "")
 
 import numpy as np
 from PIL import Image
