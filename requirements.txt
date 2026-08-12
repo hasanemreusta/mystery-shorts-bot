@@ -1,0 +1,22 @@
+# --- Content & TTS ---
+edge-tts>=6.1.0
+python-dotenv>=1.0.0
+
+# --- Image generation ---
+huggingface_hub>=0.24.0
+requests>=2.31.0
+Pillow>=10.0.0
+
+# --- QA ---
+mutagen>=1.47.0
+
+# --- Video editing ---
+numpy>=1.26.0
+moviepy>=2.0.0
+openai-whisper>=20231117
+imageio-ffmpeg>=0.5.0
+
+# --- YouTube publishing ---
+google-api-python-client>=2.100.0
+google-auth-httplib2>=0.2.0
+google-auth-oauthlib>=1.2.0
