@@ -4,8 +4,11 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/)
+[![YouTube](https://img.shields.io/badge/YouTube-Watch_the_channel-red?logo=youtube)](https://www.youtube.com/channel/UCjVhyRSGpQWqnPZ7sxJJVog)
 
 ---
+
+**🎬 This isn't a demo — it's live.** Every video on the [Mystery Shorts channel](https://www.youtube.com/channel/UCjVhyRSGpQWqnPZ7sxJJVog) was produced end to end by this pipeline.
 
 ## What this is
 
