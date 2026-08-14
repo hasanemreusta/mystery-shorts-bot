@@ -60,6 +60,7 @@ SUB_Y_RATIO = 0.70
 SUB_FONT_SIZE = 92
 SUB_MAX_WIDTH = int(W * 0.92)
 SUB_WORD_GAP = 22
+SUB_BOTTOM_PAD_RATIO = 0.28   # measured max overflow 0.23 + headroom
 
 BG_MUSIC_PATH = os.path.join(ASSETS_DIR, "bg_music.mp3")
 BG_MUSIC_URL = "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Myst%20on%20the%20Moor.mp3"
@@ -354,6 +355,13 @@ def make_scene_clip(img_path, duration, motion_tag="[ZOOM_IN]", filter_tag="[NON
 # ---------------------------------------------------------------------------
 
 def _render_word(token, font_size, color):
+    # MoviePy sizes the canvas from its own text-bbox estimate, which runs
+    # short vertically: measured across font sizes 48-92, glyph+stroke ink
+    # overflows the bottom of that box by a consistent ~0.23 * font_size, so
+    # a fixed margin silently clips the bottom of the letters. Pad the bottom
+    # proportionally instead. Only the bottom grows, so the text's on-screen
+    # baseline is unchanged.
+    bottom_pad = int(font_size * SUB_BOTTOM_PAD_RATIO) + 1
     return TextClip(
         font=SUB_FONT,
         text=token,
@@ -361,7 +369,7 @@ def _render_word(token, font_size, color):
         color=color,
         stroke_color="black",
         stroke_width=4,
-        margin=(8, 12),
+        margin=(8, 12, 8, bottom_pad),
     )
 
 
