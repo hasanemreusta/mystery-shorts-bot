@@ -16,6 +16,8 @@ TARGET_W, TARGET_H = 1080, 1920
 
 
 def crop_to_vertical(img):
+    if img.size == (TARGET_W, TARGET_H):
+        return img
     w, h = img.size
     ratio = TARGET_W / TARGET_H
     if w / h > ratio:
@@ -40,7 +42,7 @@ def generate(scene_ids):
         url = (
             "https://image.pollinations.ai/prompt/"
             + urllib.parse.quote(prompt)
-            + "?width=768&height=1344&nologo=true&model=flux&seed=42"
+            + f"?width={TARGET_W}&height={TARGET_H}&nologo=true&model=flux&seed=42"
         )
         print(f"[{sid}] Generating via Pollinations...")
         for attempt in range(3):

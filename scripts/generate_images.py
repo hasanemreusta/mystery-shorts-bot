@@ -13,8 +13,14 @@ ASSETS_DIR = os.path.join(os.path.dirname(__file__), "..", "assets")
 HF_TOKEN = os.getenv("HF_TOKEN")
 MODEL = "black-forest-labs/FLUX.1-schnell"
 TARGET_W, TARGET_H = 1080, 1920
+# Generate at the final resolution. Asking for a smaller canvas and scaling up
+# afterwards costs real detail (the old 768x1344 was a 1.4x upscale), and at
+# this size FLUX is only ~4s slower per image.
+GEN_W, GEN_H = TARGET_W, TARGET_H
 
 def crop_to_vertical(img):
+    if img.size == (TARGET_W, TARGET_H):
+        return img
     w, h = img.size
     ratio = TARGET_W / TARGET_H
     if w / h > ratio:
@@ -50,8 +56,8 @@ def generate():
                 img = client.text_to_image(
                     prompt,
                     model=MODEL,
-                    width=768,
-                    height=1344,
+                    width=GEN_W,
+                    height=GEN_H,
                 )
                 img = crop_to_vertical(img)
                 img.save(out_path, "PNG")

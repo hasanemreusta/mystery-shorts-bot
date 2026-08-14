@@ -1,6 +1,9 @@
 import json
 import os
+import re
 import shutil
+import subprocess
+from functools import lru_cache
 
 from dotenv import load_dotenv
 
@@ -68,6 +71,13 @@ BG_MUSIC_VOLUME = 0.1
 
 SFX_SR = 44100
 SFX_MASTER_VOLUME = 0.35
+
+# EBU R128 targets for the finished file. -14 LUFS is what the Shorts/TikTok
+# feeds normalise to, so mastering to it keeps the video at the same
+# perceived volume as everything around it.
+LOUDNESS_TARGET_I = -14.0     # integrated, LUFS
+LOUDNESS_TARGET_TP = -1.0     # true-peak ceiling, dBTP
+LOUDNESS_TARGET_LRA = 11.0    # loudness range, LU
 
 
 def ensure_bg_music():
@@ -414,6 +424,39 @@ def _karaoke_chunk(chunk, scene_start):
     return clips
 
 
+@lru_cache(maxsize=1024)
+def _word_width(token, font_size):
+    """Rendered width of a single subtitle word. Cached: laying out chunks
+    needs every word measured, and rendering a TextClip is not cheap."""
+    return _render_word(token, font_size, "white").w
+
+
+def _group_words_by_width(words):
+    """Group consecutive words into chunks that fit one line at full size.
+
+    Chunking by a fixed word count meant three long words overflowed the
+    line and got scaled down to fit: across recent videos that pushed 21
+    chunks to 74-83px while neighbouring chunks stayed at 92px, so subtitle
+    size visibly jumped around mid-sentence. Grouping by measured width
+    keeps every chunk at SUB_FONT_SIZE instead, with SUB_CHUNK_SIZE now
+    just an upper bound so chunks still turn over at a readable pace.
+    """
+    groups, current, width = [], [], 0
+    for word in words:
+        w = _word_width(word[0].upper(), SUB_FONT_SIZE)
+        extra = w if not current else w + SUB_WORD_GAP
+        too_wide = width + extra > SUB_MAX_WIDTH
+        if current and (too_wide or len(current) >= SUB_CHUNK_SIZE):
+            groups.append(current)
+            current, width = [word], w
+        else:
+            current.append(word)
+            width += extra
+    if current:
+        groups.append(current)
+    return groups
+
+
 def subtitle_clips(audio_path, scene_start, scene_duration, model):
     result = model.transcribe(audio_path, word_timestamps=True, fp16=False, language="en")
     words = []
@@ -429,9 +472,80 @@ def subtitle_clips(audio_path, scene_start, scene_duration, model):
             ))
 
     clips = []
-    for i in range(0, len(words), SUB_CHUNK_SIZE):
-        clips.extend(_karaoke_chunk(words[i: i + SUB_CHUNK_SIZE], scene_start))
+    for group in _group_words_by_width(words):
+        clips.extend(_karaoke_chunk(group, scene_start))
     return clips
+
+
+# ---------------------------------------------------------------------------
+# Loudness
+# ---------------------------------------------------------------------------
+
+def _ffmpeg_exe():
+    exe = shutil.which("ffmpeg")
+    if exe:
+        return exe
+    import imageio_ffmpeg
+    return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+def normalize_loudness(path):
+    """Two-pass EBU R128 normalisation of the finished file to LOUDNESS_TARGET_I.
+
+    Left alone, the mix lands near -19 LUFS. Shorts feeds normalise to about
+    -14 LUFS and only ever turn *loud* uploads down -- a quiet upload stays
+    quiet, so it plays back noticeably softer than everything around it. Two
+    passes because a single pass only predicts the correction; measuring
+    first lets the second pass hit the target. Video is stream-copied, so
+    this only re-encodes audio and never touches image quality.
+
+    Returns True if the file was normalised; on any failure the original
+    render is left untouched (never leave the pipeline without an output).
+    """
+    ffmpeg = _ffmpeg_exe()
+    common = (f"I={LOUDNESS_TARGET_I}:TP={LOUDNESS_TARGET_TP}"
+              f":LRA={LOUDNESS_TARGET_LRA}")
+
+    print("Measuring loudness...")
+    probe = subprocess.run(
+        [ffmpeg, "-hide_banner", "-nostats", "-i", path,
+         "-af", f"loudnorm={common}:print_format=json", "-f", "null", "-"],
+        capture_output=True, text=True,
+    )
+    stats = None
+    for block in re.findall(r"\{[^{}]*\}", probe.stderr):
+        if '"input_i"' in block:
+            try:
+                stats = json.loads(block)
+            except json.JSONDecodeError:
+                pass
+    if stats is None:
+        print("  !! loudness analysis failed; leaving audio as rendered")
+        return False
+
+    measured = (f":measured_I={stats['input_i']}"
+                f":measured_TP={stats['input_tp']}"
+                f":measured_LRA={stats['input_lra']}"
+                f":measured_thresh={stats['input_thresh']}"
+                f":offset={stats['target_offset']}:linear=true")
+    print(f"  measured {stats['input_i']} LUFS -> target {LOUDNESS_TARGET_I} LUFS")
+
+    tmp = path + ".norm.mp4"
+    applied = subprocess.run(
+        [ffmpeg, "-hide_banner", "-nostats", "-y", "-i", path,
+         "-af", f"loudnorm={common}{measured}",
+         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", tmp],
+        capture_output=True, text=True,
+    )
+    if applied.returncode != 0 or not os.path.exists(tmp):
+        print(f"  !! loudness pass failed; keeping original\n{applied.stderr[-400:]}")
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        return False
+
+    os.replace(tmp, path)
+    print("  loudness normalised.")
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -514,6 +628,8 @@ def build():
         remove_temp=True,
         threads=4,
     )
+
+    normalize_loudness(OUTPUT_PATH)
     print(f"\nDone: {OUTPUT_PATH}")
 
 

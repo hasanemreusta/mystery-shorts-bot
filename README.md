@@ -54,6 +54,7 @@ The bulk of the interesting engineering lives in [`scripts/build_video.py`](scri
 - **Procedural SFX synthesis** — thunder, heartbeat, wind, glitch, drone, bell, footsteps, creaky door, and whoosh are all synthesized from scratch with NumPy (band-passed noise, detuned sine layers, envelope shaping) — no sample library required.
 - **Cinematic color grading** — an automatic S-curve contrast + desaturation + cooled-shadow grade is applied to every scene, with an optional stronger teal cast for `[COLD]`-tagged scenes.
 - **Atmospheric filters** — vignette, film grain, and cold-grade are composited per-scene based on tags chosen by the Content Agent.
+- **Broadcast loudness mastering** — the finished mix lands near -19 LUFS on its own, but short-form feeds normalise to about -14 LUFS and only ever turn *loud* uploads down. A two-pass EBU R128 pass masters every render to -14 LUFS / -1 dBTP (video stream-copied, so image quality is untouched) — otherwise the video plays back noticeably quieter than everything around it in the feed.
 
 All of this is driven entirely by tags (`sfx_tag`, `camera_motion`, `visual_filter`, `tts_rate`) that the Content Agent chooses per-scene when it writes the script — the editor is a deterministic renderer, the creative decisions happen upstream in the LLM stage.
 
