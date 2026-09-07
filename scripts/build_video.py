@@ -239,6 +239,75 @@ def _footsteps(duration):
     return audio
 
 
+def _rain(duration):
+    n = int(SFX_SR * duration)
+    t = np.linspace(0, duration, n, endpoint=False)
+    noise = np.random.randn(n).astype(np.float32)
+    body = _bandpass(noise, 1000, 9000)
+    # Two slow, offset LFOs give an uneven "shimmer" rather than a flat hiss
+    shimmer = 0.75 + 0.25 * np.sin(2 * np.pi * 0.35 * t) * np.sin(2 * np.pi * 0.19 * t + 0.7)
+    return _fade_edges(body * shimmer.astype(np.float32), 0.4)
+
+
+def _static(duration):
+    n = int(SFX_SR * duration)
+    t = np.linspace(0, duration, n, endpoint=False)
+    noise = np.random.randn(n).astype(np.float32)
+    # Broadband, deliberately harsher/flatter than rain or wind — a dead
+    # channel / lost radio signal, not weather.
+    body = _bandpass(noise, 300, 11000)
+    # Occasional brief dropouts, like a signal cutting in and out
+    dropout = np.ones(n, dtype=np.float32)
+    rng = np.random.default_rng(3)
+    for _ in range(int(duration * 1.5)):
+        start = int(rng.uniform(0, duration) * SFX_SR)
+        blen = int(rng.uniform(0.02, 0.06) * SFX_SR)
+        if start + blen < n:
+            dropout[start:start + blen] *= 0.15
+    return _fade_edges(body * dropout, 0.05)
+
+
+def _ocean_waves(duration):
+    n = int(SFX_SR * duration)
+    t = np.linspace(0, duration, n, endpoint=False)
+    noise = np.random.randn(n).astype(np.float32)
+    body = _bandpass(noise, 80, 700)
+    # Slow rolling sets breaking, not the faster gusting used for [WIND]
+    swell = 0.5 + 0.5 * np.clip(np.sin(2 * np.pi * 0.09 * t - 0.3), -0.2, 1.0)
+    return _fade_edges(body * swell.astype(np.float32), 0.6)
+
+
+def _clock_tick(duration):
+    n = int(SFX_SR * duration)
+    audio = np.zeros(n, dtype=np.float32)
+    tick_t = 0.0
+    while tick_t + 0.05 < duration:
+        idx = int(tick_t * SFX_SR)
+        plen = int(0.045 * SFX_SR)
+        if idx + plen > n:
+            break
+        click = _bandpass(np.random.randn(plen).astype(np.float32), 1800, 6000)
+        click *= np.exp(-np.linspace(0, 16, plen))
+        audio[idx:idx + plen] += click / (np.abs(click).max() + 1e-9)
+        tick_t += 1.0  # one tick per second — a mounting, literal countdown
+    return audio
+
+
+def _murmur(duration):
+    n = int(SFX_SR * duration)
+    t = np.linspace(0, duration, n, endpoint=False)
+    noise = np.random.randn(n).astype(np.float32)
+    # Vocal formant range, irregular modulation — reads as indistinct voices
+    # just out of earshot rather than any identifiable word.
+    body = _bandpass(noise, 300, 3000)
+    mod = (
+        0.5
+        + 0.3 * np.sin(2 * np.pi * 0.6 * t + 0.4)
+        + 0.2 * np.sin(2 * np.pi * 1.7 * t + 1.9)
+    )
+    return _fade_edges(body * np.clip(mod, 0.1, 1.2).astype(np.float32), 0.3)
+
+
 # (generator, is_sustained, relative_volume)
 SFX_LIBRARY = {
     "[THUNDER]":     (_thunder,     False, 1.0),
@@ -250,28 +319,66 @@ SFX_LIBRARY = {
     "[DRONE]":       (_drone,       True,  0.55),
     "[BELL]":        (_bell,        False, 0.7),
     "[FOOTSTEPS]":   (_footsteps,   True,  0.8),
+    "[RAIN]":        (_rain,        True,  0.6),
+    "[STATIC]":      (_static,      True,  0.5),
+    "[OCEAN_WAVES]": (_ocean_waves, True,  0.65),
+    "[CLOCK_TICK]":  (_clock_tick,  True,  0.7),
+    "[MURMUR]":      (_murmur,      True,  0.45),
 }
 
 
-def make_sfx_clip(sfx_tag, scene_duration):
-    """Synthesize a layered SFX clip for the given tag.
-
-    Sustained tags (wind, drone, heartbeat...) span the whole scene;
-    transient ones (thunder, whoosh...) play once at scene start.
-    """
-    tag = (sfx_tag or "").strip().upper()
+def _one_sfx_layer(tag, scene_duration):
+    """Generate a single tag's normalized (peak=1.0, pre-relative-volume) audio
+    array plus whether it's sustained, or None if the tag isn't recognized."""
     entry = SFX_LIBRARY.get(tag)
     if entry is None:
         return None
     generator, sustained, rel_vol = entry
     duration = scene_duration if sustained else min(scene_duration, 3.0)
     audio = generator(duration)
-
     peak = np.max(np.abs(audio))
     if peak > 0:
-        audio = audio / peak * SFX_MASTER_VOLUME * rel_vol
-    stereo = np.column_stack([audio, audio])
-    return AudioArrayClip(stereo, fps=SFX_SR).with_duration(duration)
+        audio = audio / peak * rel_vol
+    return audio, duration
+
+
+def make_sfx_clip(sfx_tag, scene_duration):
+    """Synthesize a scene's SFX bed from one tag or a list of tags layered
+    together (e.g. `["[WIND]", "[HEARTBEAT]"]` — sustained atmosphere plus a
+    rhythmic pulse). Sustained tags (wind, drone, heartbeat...) span the whole
+    scene; transient ones (thunder, whoosh...) play once at scene start.
+
+    A layered mix is renormalized as one whole so two tags together don't just
+    sum to double the single-tag loudness — SFX_MASTER_VOLUME still sets the
+    final level either way.
+    """
+    tags = sfx_tag if isinstance(sfx_tag, (list, tuple)) else [sfx_tag]
+    tags = [(t or "").strip().upper() for t in tags]
+    tags = [t for t in tags if t]
+    if not tags:
+        return None
+
+    layers = []
+    max_len = 0
+    for tag in tags:
+        result = _one_sfx_layer(tag, scene_duration)
+        if result is None:
+            continue
+        audio, duration = result
+        layers.append(audio)
+        max_len = max(max_len, len(audio))
+    if not layers:
+        return None
+
+    mix = np.zeros(max_len, dtype=np.float32)
+    for audio in layers:
+        mix[:len(audio)] += audio
+
+    peak = np.max(np.abs(mix))
+    if peak > 0:
+        mix = mix / peak * SFX_MASTER_VOLUME
+    stereo = np.column_stack([mix, mix])
+    return AudioArrayClip(stereo, fps=SFX_SR).with_duration(max_len / SFX_SR)
 
 
 # ---------------------------------------------------------------------------
@@ -575,10 +682,11 @@ def build():
         motion_tag = scene.get("camera_motion", "[ZOOM_IN]")
         filter_tag = scene.get("visual_filter", "[NONE]")
         sfx_tag = scene.get("sfx_tag", "")
+        sfx_label = "+".join(sfx_tag) if isinstance(sfx_tag, (list, tuple)) else sfx_tag
 
         tts_audio = AudioFileClip(audio_path)
         duration = tts_audio.duration
-        print(f"[{sid}/{len(data['scenes'])}] {duration:.2f}s | motion={motion_tag} filter={filter_tag} sfx={sfx_tag}")
+        print(f"[{sid}/{len(data['scenes'])}] {duration:.2f}s | motion={motion_tag} filter={filter_tag} sfx={sfx_label}")
 
         video = make_scene_clip(img_path, duration, motion_tag, filter_tag)
 

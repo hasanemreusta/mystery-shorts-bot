@@ -6,6 +6,7 @@ Task: Read `current_data.json` and generate high-quality audio and images for ea
 - Use the `edge-tts` library (`scripts/generate_audio.py`).
 - Voice: `en-US-ChristopherNeural` — documentary-style, deep and mysterious.
 - **Dramatic tone:** default `rate="-6%"`, `pitch="-4Hz"` (slow and deep). If the scene JSON has a `tts_rate` / `tts_pitch` field, use it instead — slowing down further on twist/closing scenes boosts retention.
+- If `07_nlp_optimizer_agent` marked a phrase with `**double asterisks**`, `generate_audio.py` handles it automatically (splits, re-times, stitches) — nothing extra to do here, just run the script.
 - Save each scene's audio as `assets/audio_{scene_id}.mp3`.
 
 ## Image Rules — REAL FOOTAGE FIRST, then AI

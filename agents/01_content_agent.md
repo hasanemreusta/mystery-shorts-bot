@@ -95,8 +95,9 @@ photograph of the real thing outperforms any AI render on this channel.
 Write English prompts for Hugging Face (Stable Diffusion) that include "cinematic, dark, highly detailed, photorealistic, mysterious, --ar 9:16" tags. (The full cinematic parameter suffix is defined in `02_asset_agent.md` — append that required suffix to every prompt.)
 
 ## Editing Tags (pick ONE per scene)
-- `sfx_tag`: `[THUNDER]`, `[HEARTBEAT]`, `[GLITCH]`, `[CREAKY_DOOR]`, `[WIND]`, `[WHOOSH]`, `[DRONE]`, `[BELL]`, `[FOOTSTEPS]`
-  - Match the scene's emotion: rising tension → `[HEARTBEAT]` or `[DRONE]`; twist moment → `[GLITCH]` or `[THUNDER]`; atmosphere → `[WIND]`; death/time → `[BELL]`; pursuit/presence → `[FOOTSTEPS]`.
+- `sfx_tag`: `[THUNDER]`, `[HEARTBEAT]`, `[GLITCH]`, `[CREAKY_DOOR]`, `[WIND]`, `[WHOOSH]`, `[DRONE]`, `[BELL]`, `[FOOTSTEPS]`, `[RAIN]`, `[STATIC]`, `[OCEAN_WAVES]`, `[CLOCK_TICK]`, `[MURMUR]`
+  - Match the scene's emotion: rising tension → `[HEARTBEAT]` or `[DRONE]`; twist moment → `[GLITCH]` or `[THUNDER]`; atmosphere → `[WIND]` or `[RAIN]`; death/time → `[BELL]` or `[CLOCK_TICK]`; pursuit/presence → `[FOOTSTEPS]`; lost signal/transmission → `[STATIC]`; maritime → `[OCEAN_WAVES]`; found-footage/crowd unease → `[MURMUR]`.
+  - Usually one tag as a plain string (`"sfx_tag": "[WIND]"`). For a scene that needs both a sustained atmosphere AND its own pulse, pass an array of **at most two** tags instead (`"sfx_tag": ["[WIND]", "[HEARTBEAT]"]`) — they layer together, remixed so two tags aren't just double the volume of one. Don't reach for this on every scene; it's for the one or two moments that genuinely need two things happening in the sound bed at once (e.g. a storm scene needing wind AND distant thunder hits).
 - `camera_motion`: `[ZOOM_IN]`, `[ZOOM_OUT]`, `[PAN_RIGHT]`, `[PAN_LEFT]`, `[TILT_DOWN]`, `[SHAKE]`
   - Never repeat the same motion in two consecutive scenes. `[SHAKE]` or `[ZOOM_IN]` work well for the twist scene; `[ZOOM_OUT]` gives a sense of distance/loneliness on the closer.
 - `visual_filter`: `[VIGNETTE]`, `[FILM_GRAIN]`, `[COLD]`, `[NONE]`
