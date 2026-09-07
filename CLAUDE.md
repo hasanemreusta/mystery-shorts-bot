@@ -3,6 +3,15 @@
 You are the Chief Engineer and Orchestrator of this project. Your goal is to run a pipeline that produces high-quality, multi-platform (YouTube & TikTok) short-form videos in the "Historical Mysteries" concept.
 
 ## Task Flow (Never Break the Order)
+0a. Performance Refresh: run `python scripts/fetch_analytics.py --no-consent`. It pulls the
+   channel's real retention data and rewrites `data/hook_insights.md`, which step 1 reads.
+   This step is **advisory, not a gate**: if it fails (missing scopes, API quota, no network),
+   log the reason and continue the pipeline with whatever `data/hook_insights.md` already holds.
+0b. Topic Pool Refresh (conditional): check the `## Unused` section of `data/topic_candidates.md`.
+   If it has fewer than 3 entries, run `agents/00_research_agent.md` to replenish it before
+   continuing. If it already has 3+, skip this step — don't re-research every run. Also
+   advisory: if web search is unavailable, log it and let step 1 fall back to memory's own
+   idea backlog.
 1. Idea & Raw Script: `agents/01_content_agent.md`
 2. Script Optimization: `agents/07_nlp_optimizer_agent.md`
 3. Media Generation: `agents/02_asset_agent.md`

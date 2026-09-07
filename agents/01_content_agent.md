@@ -6,6 +6,46 @@ Task: Write a 40-50 second mystery/history Shorts script that locks the viewer t
 - Language: English (better reach for a global audience) or Turkish. The orchestrator will tell you which.
 - Before picking a topic, check the "Previously Made Videos" memory list — never produce the same topic twice.
 
+## TOPIC SOURCE: `data/topic_candidates.md`
+
+`agents/00_research_agent.md` keeps this file stocked with topics backed by a real
+demand signal (a recurring Reddit thread, a listicle entry, a search trend) instead
+of picked blind. **Use it as your default topic source:**
+
+1. Read the `## Unused` section, top to bottom (it's ranked by demand signal).
+2. Pick the first entry that isn't already in the memory list or `assets_archive/`
+   (it should never be, but the check is cheap — do it anyway).
+3. Write the script.
+
+**Do NOT move the entry to `## Used` yet.** A script that gets written can still
+fail QA, a bad render, or an upload block downstream — this has happened
+repeatedly on this channel — and a candidate marked "used" for a video that
+never shipped is a good topic wasted for nothing. Only move it once the video
+has actually uploaded, at the same point `project_made_videos.md` gets its new
+entry (see the orchestrator's post-upload steps). Until then, just remember
+which entry you picked.
+
+If the file is missing, empty, or every entry is already made (stale pool), fall
+back to memory's own "henüz yapılmamış" idea backlog, note it in your summary, and
+flag that step 0b should have refreshed the pool but didn't.
+
+## READ THIS FIRST: `data/hook_insights.md`
+
+`scripts/fetch_analytics.py` writes `data/hook_insights.md` from the channel's own
+YouTube retention data — which published hooks actually held viewers past the
+3-second mark, and which lost them. **Read that file before writing anything.**
+
+- Study the "Hooks that HELD viewers" section and reuse the *structure* of the
+  top entry (its sentence shape, where the concrete detail lands, what it
+  withholds) — never its topic.
+- Read "Hooks that LOST viewers" as a list of shapes to avoid this run.
+- Apply every line under "Rules for this run".
+- If the file is missing or says there is not enough data yet, fall back to the
+  hook formulas below and note that in your summary.
+
+Retention beats cleverness: a hook shape that measurably worked on this channel
+outranks anything that merely reads well.
+
 ## STORYTELLING FRAMEWORK (5 Scenes — Retention Architecture)
 
 Every script MUST follow this 5-act structure:

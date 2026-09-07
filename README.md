@@ -22,7 +22,9 @@ This project exists as a portfolio piece demonstrating **practical multi-agent o
 
 ```mermaid
 flowchart TD
-    O["Orchestrator (CLAUDE.md)"] --> A1
+    O["Orchestrator (CLAUDE.md)"] --> A0
+    A0["00a · Performance Refresh<br/>pulls real retention → data/hook_insights.md"] --> A0b
+    A0b["00b · Topic Research (if pool < 3)<br/>WebSearch demand signals → data/topic_candidates.md"] --> A1
     A1["01 · Content Agent<br/>writes the 5-scene script"] --> A7
     A7["07 · NLP Optimizer<br/>sharpens the hook & pacing"] --> A2
     A2["02 · Asset Agent<br/>TTS voiceover + AI images"] --> A5
@@ -33,17 +35,63 @@ flowchart TD
     A6["06 · Cross-Platform Agent<br/>YouTube + TikTok metadata"] --> A4
     A4["04 · Publisher Agent<br/>uploads as Private"]
     A4 --> H["👤 Human review → make Public"]
+    H -. "views & retention" .-> A0
 ```
 
 | # | Agent | Input → Output | Script |
 |---|-------|-----------------|--------|
-| 1 | [Content Agent](agents/01_content_agent.md) | topic idea → `scripts/current_data.json` (5-scene script) | — (LLM-authored) |
+| 0a | Performance Refresh | published channel → `data/hook_insights.md` | `fetch_analytics.py` |
+| 0b | [Research Agent](agents/00_research_agent.md) (conditional) | web search → `data/topic_candidates.md` | — (LLM-authored, WebSearch) |
+| 1 | [Content Agent](agents/01_content_agent.md) | insights + candidate pool → `scripts/current_data.json` (5-scene script) | — (LLM-authored) |
 | 2 | [NLP Optimizer](agents/07_nlp_optimizer_agent.md) | raw script → sharpened hook + tightened pacing | — (LLM-authored) |
 | 3 | [Asset Agent](agents/02_asset_agent.md) | script → narration audio + scene images | `generate_audio.py`, `generate_images.py`, `generate_images_fallback.py` |
 | 4 | [QA Agent](agents/05_qa_agent.md) | assets → pass/fail report | `qa_check.py` |
 | 5 | [Editor Agent](agents/03_editor_agent.md) | assets → final `.mp4` | `build_video.py`, `verify_mp4.py` |
 | 6 | [Cross-Platform Agent](agents/06_cross_platform_agent.md) | script + video → `scripts/platform_metadata.json` | — (LLM-authored) |
 | 7 | [Publisher Agent](agents/04_publisher_agent.md) | video + metadata → uploaded Short | `upload_video.py` |
+
+## The feedback loop
+
+For its first 30-odd videos this pipeline was open-loop: the Content Agent's only
+topic constraint was "don't repeat yourself", and nothing ever told it which of
+its hooks had actually worked. Stages 0a and 0b close that loop.
+
+[`scripts/fetch_analytics.py`](scripts/fetch_analytics.py) pulls every published
+Short from the YouTube Analytics API, fetches each one's **audience-retention
+curve**, and joins it back to the script that produced it by matching the
+uploaded title against `assets_archive/*/platform_metadata.json`. The result is
+one row per video pairing a measurement with its cause:
+
+```
+retention at 3s: 0.86   hook: "Divers pulled it from a shipwreck two thousand
+                               years old. A machine with thirty gears."
+```
+
+Two files come out of it:
+
+- `data/performance.jsonl` — the full record per video: views, average view
+  percentage, shares, subscribers gained, the 101-point retention curve, plus the
+  hook text, scene tags and word counts from the archived script.
+- `data/hook_insights.md` — a short digest ranking this channel's own hooks by
+  3-second retention, which [`01_content_agent`](agents/01_content_agent.md)
+  reads before writing scene 1.
+
+Stage 0a is **advisory, not a gate**: if the API is unreachable or the token lacks
+scopes, the orchestrator logs it and the run continues on the last digest.
+
+The other half of "open-loop" was topic selection itself: for 30-odd videos the
+only filter was "don't repeat a past topic" — a duplicate check, not a demand
+signal. Stage 0b closes that gap. [`agents/00_research_agent.md`](agents/00_research_agent.md)
+searches Reddit threads, listicles, and uncracked-cipher/artifact roundups for
+mystery topics this channel hasn't covered, and writes a ranked shortlist —
+topic, demand signal, hook angle — to `data/topic_candidates.md`. It only runs
+when the pool drops below 3 unused entries, not every day, so it doesn't burn
+search calls re-researching a shortlist that's still fresh. The Content Agent
+reads the top entry and writes the script — but doesn't cross it off yet. A
+script can still fail QA, a render, or an upload, so the entry only moves to
+`## Used` after the video actually uploads, at the same point
+`project_made_videos.md` gets its new line. A topic that never shipped stays
+available for the next run instead of being burned for nothing.
 
 ## The "quality engine" inside the Editor Agent
 
@@ -75,7 +123,8 @@ All of this is driven entirely by tags (`sfx_tag`, `camera_motion`, `visual_filt
 - Python 3.11+
 - `ffmpeg` available on your `PATH` (or set `FFMPEG_BIN_DIR` in `.env`)
 - A [Hugging Face](https://huggingface.co/settings/tokens) access token
-- A Google Cloud project with the **YouTube Data API v3** enabled and an OAuth 2.0 **Desktop app** client (`client_secrets.json`)
+- A Google Cloud project with the **YouTube Data API v3** and **YouTube Analytics API** enabled,
+  and an OAuth 2.0 **Desktop app** client (`client_secrets.json`)
 
 ### Install
 
