@@ -29,7 +29,7 @@ def crop_to_vertical(img):
     return img.resize((TARGET_W, TARGET_H), Image.LANCZOS)
 
 
-def generate(scene_ids):
+def generate(scene_ids, force=False):
     with open(DATA_PATH, encoding="utf-8") as f:
         data = json.load(f)
 
@@ -39,6 +39,12 @@ def generate(scene_ids):
             continue
         prompt = scene["image_prompt"]
         out_path = os.path.join(ASSETS_DIR, f"image_{sid}.png")
+
+        # Same guard as generate_images.py: never silently paint over a real
+        # archival photo fetched by fetch_real_media.py.
+        if os.path.exists(out_path) and not force:
+            print(f"[{sid}] already present - skipping (use --force to regenerate)")
+            continue
         url = (
             "https://image.pollinations.ai/prompt/"
             + urllib.parse.quote(prompt)
@@ -64,5 +70,5 @@ def generate(scene_ids):
 
 
 if __name__ == "__main__":
-    ids = [int(a) for a in sys.argv[1:]]
-    generate(ids)
+    ids = [int(a) for a in sys.argv[1:] if not a.startswith("--")]
+    generate(ids, force="--force" in sys.argv)

@@ -31,7 +31,7 @@ def crop_to_vertical(img):
         img = img.crop((0, (h - nh) // 2, w, (h - nh) // 2 + nh))
     return img.resize((TARGET_W, TARGET_H), Image.LANCZOS)
 
-def generate():
+def generate(only=None, force=False):
     if not HF_TOKEN:
         print("ERROR: HF_TOKEN not found.")
         return
@@ -45,8 +45,18 @@ def generate():
     scenes = data["scenes"]
     for scene in scenes:
         sid = scene["scene_id"]
+        if only and sid not in only:
+            continue
         prompt = scene["image_prompt"] + ", 8k resolution, masterpiece, highly detailed, cinematic lighting, sharp focus, Unreal Engine 5 render"
         out_path = os.path.join(ASSETS_DIR, f"image_{sid}.png")
+
+        # fetch_real_media.py runs first and writes to this same path. Silently
+        # overwriting a real archival photograph with an AI impression of it
+        # would throw away the strongest asset in the video, so existing files
+        # are left alone unless --force says otherwise.
+        if os.path.exists(out_path) and not force:
+            print(f"[{sid}] already present ({os.path.getsize(out_path) // 1024} KB) - skipping (use --force to regenerate)")
+            continue
 
         print(f"\n[{sid}/{len(scenes)}] Generating image...")
         print(f"    {prompt[:90]}...")
@@ -75,4 +85,8 @@ def generate():
 
     print("\nAll images completed.")
 
-generate()
+
+if __name__ == "__main__":
+    import sys
+    ids = {int(a) for a in sys.argv[1:] if not a.startswith("--")}
+    generate(only=ids or None, force="--force" in sys.argv)

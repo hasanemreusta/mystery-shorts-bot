@@ -9,7 +9,18 @@ ASSETS_DIR = os.path.join(os.path.dirname(__file__), "..", "assets")
 with open(DATA_PATH, encoding="utf-8") as f:
     data = json.load(f)
 
-report = {"scenes": [], "issues": [], "total_audio_duration": 0.0}
+# Which scenes ended up using a real archival photo rather than an AI render.
+CREDITS_PATH = os.path.join(ASSETS_DIR, "media_credits.json")
+credits = {}
+if os.path.exists(CREDITS_PATH):
+    try:
+        with open(CREDITS_PATH, encoding="utf-8") as f:
+            credits = json.load(f)
+    except (json.JSONDecodeError, OSError):
+        pass
+
+report = {"scenes": [], "issues": [], "total_audio_duration": 0.0,
+          "real_media_scenes": sorted(int(k) for k in credits)}
 
 for scene in data["scenes"]:
     sid = scene["scene_id"]
@@ -23,6 +34,7 @@ for scene in data["scenes"]:
     else:
         w, h = Image.open(img).size
         row["image"] = f"{w}x{h}"
+        row["source"] = "real" if str(sid) in credits else "ai"
         if (w, h) != (1080, 1920):
             report["issues"].append(f"Scene {sid}: image not 1080x1920 ({w}x{h})")
 

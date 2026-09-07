@@ -67,6 +67,30 @@ Every script MUST follow this 5-act structure:
 - Concreteness: every scene includes at least one number, name, or date.
 - Sensory detail: sound, smell, and touch descriptions raise tension ("footsteps above the ceiling", "the bed was still warm").
 
+## Real Media Queries (`real_media_query`) — do this per scene
+
+Before writing the image prompt, ask: **did a camera ever record this?** If the
+scene is about a real, documented, photographed subject — the actual artifact,
+the actual document or cipher, the actual person, the actual building or
+landscape — add a `real_media_query` field with plain search terms for it.
+`scripts/fetch_real_media.py` will pull the genuine archival photo from
+Wikimedia Commons instead of generating an impression of it, and a real
+photograph of the real thing outperforms any AI render on this channel.
+
+- Good queries are short, concrete, and name the thing as an archive would
+  label it: `"Antikythera mechanism"`, `"Zodiac Killer cipher letter"`,
+  `"USS Cyclops ship"`, `"Kensington Runestone"`, `"Gobekli Tepe pillar"`.
+- **Omit the field entirely** for scenes no camera could have covered:
+  dramatised reconstructions, the moment of a disappearance, an imagined
+  interior, anything from before photography. Those scenes are exactly what AI
+  generation is for — don't force a query and get an irrelevant stock photo.
+- Typically 1-3 of the 5 scenes qualify. Scene 2 (SETUP: real place, real
+  person, real date) and Scene 4 (TWIST: the physical evidence) are the usual
+  candidates; Scene 1's hook is often dramatised.
+- Still write a full `image_prompt` for **every** scene, including ones with a
+  query — if Commons has no license-cleared match, AI generation is the
+  fallback and it needs that prompt.
+
 ## Image Prompts
 Write English prompts for Hugging Face (Stable Diffusion) that include "cinematic, dark, highly detailed, photorealistic, mysterious, --ar 9:16" tags. (The full cinematic parameter suffix is defined in `02_asset_agent.md` — append that required suffix to every prompt.)
 
@@ -88,6 +112,7 @@ Create `scripts/current_data.json` and save the script in this shape:
   "scenes": [
     {
       "scene_id": 1,
+      "real_media_query": "Antikythera mechanism",
       "narration": "text",
       "image_prompt": "prompt...",
       "sfx_tag": "[WIND]",
@@ -98,3 +123,7 @@ Create `scripts/current_data.json` and save the script in this shape:
   ]
 }
 ```
+
+`real_media_query` is optional and per-scene: include it only where a real
+photograph plausibly exists, leave the key out entirely otherwise. Every other
+field is required on every scene. The file must be valid JSON — no comments.

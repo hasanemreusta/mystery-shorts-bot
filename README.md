@@ -27,7 +27,7 @@ flowchart TD
     A0b["00b · Topic Research (if pool < 3)<br/>WebSearch demand signals → data/topic_candidates.md"] --> A1
     A1["01 · Content Agent<br/>writes the 5-scene script"] --> A7
     A7["07 · NLP Optimizer<br/>sharpens the hook & pacing"] --> A2
-    A2["02 · Asset Agent<br/>TTS voiceover + AI images"] --> A5
+    A2["02 · Asset Agent<br/>TTS voiceover + real archive photos, AI for the rest"] --> A5
     A5{"05 · QA Agent<br/>duration & format checks"}
     A5 -- fail --> A2
     A5 -- pass --> A3
@@ -44,7 +44,7 @@ flowchart TD
 | 0b | [Research Agent](agents/00_research_agent.md) (conditional) | web search → `data/topic_candidates.md` | — (LLM-authored, WebSearch) |
 | 1 | [Content Agent](agents/01_content_agent.md) | insights + candidate pool → `scripts/current_data.json` (5-scene script) | — (LLM-authored) |
 | 2 | [NLP Optimizer](agents/07_nlp_optimizer_agent.md) | raw script → sharpened hook + tightened pacing | — (LLM-authored) |
-| 3 | [Asset Agent](agents/02_asset_agent.md) | script → narration audio + scene images | `generate_audio.py`, `generate_images.py`, `generate_images_fallback.py` |
+| 3 | [Asset Agent](agents/02_asset_agent.md) | script → narration audio + scene images | `generate_audio.py`, `fetch_real_media.py`, `generate_images.py`, `generate_images_fallback.py` |
 | 4 | [QA Agent](agents/05_qa_agent.md) | assets → pass/fail report | `qa_check.py` |
 | 5 | [Editor Agent](agents/03_editor_agent.md) | assets → final `.mp4` | `build_video.py`, `verify_mp4.py` |
 | 6 | [Cross-Platform Agent](agents/06_cross_platform_agent.md) | script + video → `scripts/platform_metadata.json` | — (LLM-authored) |
@@ -92,6 +92,39 @@ script can still fail QA, a render, or an upload, so the entry only moves to
 `## Used` after the video actually uploads, at the same point
 `project_made_videos.md` gets its new line. A topic that never shipped stays
 available for the next run instead of being burned for nothing.
+
+## Real footage, not just AI impressions
+
+These are documented mysteries, so a lot of them were photographed: the actual
+Antikythera mechanism sits in a museum, the Zodiac's Z340 cipher is a scan, the
+USS Cyclops was shot at anchor in 1911. An AI impression of any of those loses
+to the real thing — viewers can tell, and "this is genuinely the artifact"
+is itself a reason to keep watching.
+
+[`scripts/fetch_real_media.py`](scripts/fetch_real_media.py) runs before image
+generation. For each scene the Content Agent tagged with a `real_media_query`,
+it searches Wikimedia Commons, takes the best match, and normalises it to
+1080x1920 — writing to the same `assets/image_{id}.png` path AI generation uses,
+so nothing downstream needs a special case. Image generation then skips any file
+that already exists, so a real photograph is never silently overwritten.
+
+Two details that matter:
+
+- **License filtering is strict.** Only public domain, CC0, CC BY and CC BY-SA
+  are accepted. NonCommercial is rejected (the channel is monetisable) and
+  NoDerivatives is rejected (every frame is cropped, graded and panned across).
+  Anything with unreadable license metadata is rejected rather than guessed at.
+  Attribution for CC BY / CC BY-SA lands in `assets/media_credits.json` and the
+  Cross-Platform Agent is required to put it in the description.
+- **Landscape sources don't get decapitated.** Most archive photography is 4:3
+  or wider, and a centre-crop to 9:16 would cut the subject in half. Instead the
+  frame is trimmed at most 20% on the sides, then seated on a heavily darkened,
+  blurred blow-up of itself with the edges graded down — the whole artifact stays
+  readable and the fill reads as a deliberate matte rather than dead space.
+
+Scenes no camera could have covered — the moment of a disappearance, a
+dramatised interior, anything pre-photography — keep using AI generation. That
+split is the point: real where real exists, generated where it doesn't.
 
 ## The "quality engine" inside the Editor Agent
 
