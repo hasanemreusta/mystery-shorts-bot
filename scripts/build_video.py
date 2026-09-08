@@ -181,13 +181,24 @@ def _glitch(duration):
         blen = int(rng.uniform(0.02, 0.08) * SFX_SR)
         if start + blen > n:
             continue
-        # Bit-crushed noise burst
+        # Bit-crushed noise burst. Picking a value per SAMPLE with no
+        # filtering is, acoustically, full-bandwidth white noise (every
+        # sample uncorrelated = flat energy clear up to Nyquist) plus hard
+        # on/off clicks at the burst edges - the single harshest sound this
+        # file can make, and by far the sharpest thing in the SFX library.
+        # Band-pass it and fade each burst's edges to keep the "broken
+        # signal" bit-crush character without the ear-piercing top end.
         burst = rng.choice(np.array([-0.6, -0.2, 0.2, 0.6], dtype=np.float32), blen)
+        burst = _bandpass(burst, 150, 4000)
+        burst = _fade_edges(burst, 0.004)
         audio[start:start + blen] += burst
-        # Tonal blip on top
+        # Tonal blip on top - capped below 1800Hz, comfortably under the
+        # burst's own ceiling so it reads as a pitch inside the glitch
+        # rather than another sharp layer stacked on it.
         bt = np.linspace(0, blen / SFX_SR, blen)
-        audio[start:start + blen] += (np.sin(2 * np.pi * rng.uniform(500, 2400) * bt) * 0.3).astype(np.float32)
-    return audio
+        blip = np.sin(2 * np.pi * rng.uniform(400, 1800) * bt) * 0.3
+        audio[start:start + blen] += _fade_edges(blip.astype(np.float32), 0.004)
+    return _fade_edges(audio, 0.02)
 
 
 def _whoosh(duration):
