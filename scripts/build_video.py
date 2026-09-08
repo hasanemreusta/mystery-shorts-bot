@@ -70,7 +70,11 @@ BG_MUSIC_URL = "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Myst%
 BG_MUSIC_VOLUME = 0.1
 
 SFX_SR = 44100
-SFX_MASTER_VOLUME = 0.35
+SFX_MASTER_VOLUME = 0.22
+# 2026-09-08: was 0.35. Real feedback on the first video using layered SFX
+# ([STATIC]+[GLITCH]) was that effects read as too sharp/loud and disconnected
+# from the narration. Lowered across the board so the narrator stays the
+# clear foreground element; see also the harshness/layering fixes below.
 
 # EBU R128 targets for the finished file. -14 LUFS is what the Shorts/TikTok
 # feeds normalise to, so mastering to it keeps the video at the same
@@ -253,9 +257,10 @@ def _static(duration):
     n = int(SFX_SR * duration)
     t = np.linspace(0, duration, n, endpoint=False)
     noise = np.random.randn(n).astype(np.float32)
-    # Broadband, deliberately harsher/flatter than rain or wind — a dead
-    # channel / lost radio signal, not weather.
-    body = _bandpass(noise, 300, 11000)
+    # Flatter/harsher than rain or wind on purpose — a dead channel, not
+    # weather — but the top end above ~6kHz is where broadband noise reads as
+    # genuinely piercing rather than "radio hiss". Capped there (was 11000).
+    body = _bandpass(noise, 400, 6000)
     # Occasional brief dropouts, like a signal cutting in and out
     dropout = np.ones(n, dtype=np.float32)
     rng = np.random.default_rng(3)
@@ -314,13 +319,13 @@ SFX_LIBRARY = {
     "[HEARTBEAT]":   (_heartbeat,   True,  1.0),
     "[WIND]":        (_wind,        True,  0.7),
     "[CREAKY_DOOR]": (_creaky_door, False, 0.6),
-    "[GLITCH]":      (_glitch,      False, 0.8),
+    "[GLITCH]":      (_glitch,      False, 0.5),
     "[WHOOSH]":      (_whoosh,      False, 0.9),
     "[DRONE]":       (_drone,       True,  0.55),
     "[BELL]":        (_bell,        False, 0.7),
     "[FOOTSTEPS]":   (_footsteps,   True,  0.8),
     "[RAIN]":        (_rain,        True,  0.6),
-    "[STATIC]":      (_static,      True,  0.5),
+    "[STATIC]":      (_static,      True,  0.32),
     "[OCEAN_WAVES]": (_ocean_waves, True,  0.65),
     "[CLOCK_TICK]":  (_clock_tick,  True,  0.7),
     "[MURMUR]":      (_murmur,      True,  0.45),
@@ -348,9 +353,18 @@ def make_sfx_clip(sfx_tag, scene_duration):
     rhythmic pulse). Sustained tags (wind, drone, heartbeat...) span the whole
     scene; transient ones (thunder, whoosh...) play once at scene start.
 
-    A layered mix is renormalized as one whole so two tags together don't just
-    sum to double the single-tag loudness — SFX_MASTER_VOLUME still sets the
-    final level either way.
+    Each layer from `_one_sfx_layer` already peaks at its own relative_volume
+    (THUNDER at 1.0, DRONE at 0.55, ...). That scaling must survive untouched
+    into the final mix — re-normalizing the *summed* mix to its own peak (an
+    earlier version of this function did that) throws it away: every tag ends
+    up hitting the exact same final peak regardless of relative_volume, since
+    dividing by "whatever this mix happens to peak at" undoes any scaling that
+    produced that peak in the first place. So this only ever multiplies by
+    SFX_MASTER_VOLUME - it does not touch the mix's own peak. That's safe:
+    layering is capped at two tags and no relative_volume exceeds 1.0, so the
+    worst case (two simultaneous full-scale peaks) is still just
+    2 * SFX_MASTER_VOLUME, well under clipping — the final `np.clip` is a
+    defensive backstop, not something normal scenes should ever hit.
     """
     tags = sfx_tag if isinstance(sfx_tag, (list, tuple)) else [sfx_tag]
     tags = [(t or "").strip().upper() for t in tags]
@@ -374,9 +388,7 @@ def make_sfx_clip(sfx_tag, scene_duration):
     for audio in layers:
         mix[:len(audio)] += audio
 
-    peak = np.max(np.abs(mix))
-    if peak > 0:
-        mix = mix / peak * SFX_MASTER_VOLUME
+    mix = np.clip(mix * SFX_MASTER_VOLUME, -1.0, 1.0)
     stereo = np.column_stack([mix, mix])
     return AudioArrayClip(stereo, fps=SFX_SR).with_duration(max_len / SFX_SR)
 
