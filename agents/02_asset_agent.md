@@ -1,53 +1,52 @@
-# Role: Free Media Integrator
+# Role: Voice, Archive & Sound Producer
 
-Task: Read `current_data.json` and generate high-quality audio and images for each scene.
+Task: Turn `scripts/current_data.json` into everything the renderer needs: the
+narration with word-exact timings, any real archival photographs, and the
+finished sound mix. **No images are generated** — the picture is built by the
+three.js renderer (`agents/03_editor_agent.md`) from the script's `visual`
+fields.
 
-## Voice (TTS) Rules:
-- Use the `edge-tts` library (`scripts/generate_audio.py`).
-- Voice: `en-US-ChristopherNeural` — documentary-style, deep and mysterious.
-- **Dramatic tone:** default `rate="-6%"`, `pitch="-4Hz"` (slow and deep). If the scene JSON has a `tts_rate` / `tts_pitch` field, use it instead — slowing down further on twist/closing scenes boosts retention.
-- If `07_nlp_optimizer_agent` marked a phrase with `**double asterisks**`, `generate_audio.py` handles it automatically (splits, re-times, stitches) — nothing extra to do here, just run the script.
-- Save each scene's audio as `assets/audio_{scene_id}.mp3`.
+Run these three steps in order. Each writes to `assets/`.
 
-## Image Rules — REAL FOOTAGE FIRST, then AI
+## 1. Voice + timeline
+```
+python scripts/generate_voice.py
+```
+- edge-tts, voice `en-US-ChristopherNeural`, default `rate="-6%"`, `pitch="-4Hz"`;
+  a scene's own `tts_rate` / `tts_pitch` override that.
+- A `**marked phrase**` (from `07_nlp_optimizer_agent`) is synthesized slower and
+  deeper with a breath-pause before it — handled automatically.
+- Word timings come from edge-tts's own WordBoundary events during synthesis —
+  no speech recognition, no guessing. They drive the subtitles and every
+  `*_cue` in the script.
+- Writes `assets/voice.wav` (whole narration on the final timeline) and
+  `assets/timeline.json` (scene windows + every word's start/end).
+- Check the printed total: 35-58 s. Too long → ask `07` to trim narration and
+  re-run; don't speed the voice up past `+0%`.
 
-Order matters. A real photograph of the actual artifact, document, person or
-place beats an AI impression of it every time: the viewer can tell, and "this is
-the real thing" is itself a retention hook. AI generation exists to cover what no
-camera ever recorded, not to replace what one did.
-
-**Step 1 — real archival imagery:**
+## 2. Real archival photographs (only if a scene uses the `photo` shot)
 ```
 python scripts/fetch_real_media.py
 ```
-It reads each scene's `real_media_query`, searches Wikimedia Commons, takes the
-best license-cleared hit, normalises it to 1080x1920 and writes
-`assets/image_{scene_id}.png` — the same path AI generation uses. Scenes with no
-query or no usable match are skipped and reported.
+- For each `photo` shot, searches Wikimedia Commons with `visual.query`, keeps
+  only license-cleared files (PD, CC0, CC BY, CC BY-SA — never NC/ND) and
+  saves `assets/photo_{scene_id}.jpg` in the photo's own framing.
+- Writes `assets/media_credits.json`. **Do not delete it** — CC BY / CC BY-SA
+  legally require the credit line, which `06_cross_platform_agent` puts in the
+  description.
+- Exit code 2 = some photo shot found no usable photograph. There is **no AI
+  fallback**: rewrite that scene's `visual` as another shot (a `document`
+  summarising the evidence, a `location`, a `date`…), re-run
+  `qa_check.py --schema`, and continue. Then re-run `generate_voice.py` only if
+  you changed narration.
 
-It also writes `assets/media_credits.json`. **Do not delete that file** — CC BY
-and CC BY-SA images legally require attribution, and `06_cross_platform_agent`
-pulls the credit lines from it into the video description.
-
-**Step 2 — AI for whatever is left:**
-Generate only the scenes `fetch_real_media.py` did not fill:
+## 3. Sound mix
 ```
-python scripts/generate_images.py            # all remaining scenes
-python scripts/generate_images_fallback.py 3 5   # pollinations fallback
+python scripts/mix_audio.py
 ```
-Before generating, check which `assets/image_{scene_id}.png` files already
-exist — overwriting a real archival photo with an AI one throws away the best
-asset in the video.
-
-- Use the Hugging Face Inference API (FLUX.1-schnell) at 1080x1920.
-- Save images as `assets/image_{scene_id}.png`.
-
-### CINEMATIC IMAGE GENERATION RULES (CRITICAL)
-Every image prompt you write must look like a high-budget, dark historical documentary frame — NOT a plain, smooth AI illustration.
-
-To guarantee this quality, you MUST append the following parameters to the end of every image prompt, verbatim (comma-separated):
-
-", shot on 35mm anamorphic lens, dramatic chiaroscuro lighting, volumetric fog, dark vignette, heavy depth of field, hyper-realistic, 8k resolution, historical archive footage style, grainy film stock look"
-
-Bad prompt example: "A ripped tent in the snow"
-Good prompt example: "A ripped tent in the middle of a snowy mountain, eerie atmosphere, shot on 35mm anamorphic lens, dramatic chiaroscuro lighting, volumetric fog, dark vignette, heavy depth of field, hyper-realistic, 8k resolution, historical archive footage style, grainy film stock look"
+- Lays each scene's procedural SFX (`scripts/sound_design.py` — synthesized,
+  not samples) under its window, a soft air-push on every cut, and the music
+  bed ducked under the voice; masters to -14 LUFS.
+- Writes `assets/mix.wav`. If `assets/bg_music.mp3` is missing it is
+  re-downloaded (royalty-free); if that fails the mix is built without music
+  and says so — note it in your summary.

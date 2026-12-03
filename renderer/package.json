@@ -1,0 +1,20 @@
+{
+  "name": "mystery-shorts-renderer",
+  "version": "1.0.0",
+  "scripts": {
+    "render": "node render.mjs",
+    "stills": "node render.mjs --stills"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "three.js frame renderer for the Shorts pipeline",
+  "dependencies": {
+    "playwright-core": "^1.65.2",
+    "three": "^0.170.0",
+    "topojson-client": "^3.1.0",
+    "world-atlas": "^2.0.2"
+  },
+  "private": true,
+  "type": "module"
+}

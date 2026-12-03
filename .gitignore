@@ -44,3 +44,6 @@ venv/
 
 # Test files
 assets/test.png
+
+# three.js renderer dependencies
+renderer/node_modules/

@@ -4,11 +4,11 @@ For a channel about documented historical mysteries, a real photograph of the
 actual artifact, letter, person or place beats an AI impression of it — the
 viewer can tell, and "this is the real thing" is itself a retention hook.
 
-Reads `real_media_query` off each scene in current_data.json, searches Commons,
-takes the best license-cleared match, normalises it to 1080x1920, and writes it
-to assets/image_{sid}.png — the same path generate_images.py writes, so the rest
-of the pipeline needs no special case. Scenes with no query, or no usable hit,
-are left alone for AI generation to fill.
+For every scene whose `visual.shot` is "photo", reads `visual.query`, searches
+Commons, takes the best license-cleared match and saves it (original framing,
+max 1800 px) to assets/photo_{sid}.jpg. The three.js renderer lays it on the
+desk as a physical print. There is no AI fallback: a photo shot with no usable
+photograph must be rewritten as another shot type.
 
 Usage:
     python scripts/fetch_real_media.py           # every scene with a query
@@ -24,9 +24,8 @@ import os
 import sys
 import time
 
-import numpy as np
 import requests
-from PIL import Image, ImageEnhance, ImageFilter
+from PIL import Image
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_PATH = os.path.join(SCRIPT_DIR, "current_data.json")
@@ -37,8 +36,8 @@ API = "https://commons.wikimedia.org/w/api.php"
 # Commons asks for a descriptive UA with contact info; a generic one gets 403s.
 UA = "MysteryShortsBot/1.0 (https://github.com/hasanemreusta/mystery-shorts-bot)"
 
-TARGET_W, TARGET_H = 1080, 1920
-MIN_SOURCE_PX = 700          # below this, upscaling to 1080 wide looks mushy
+
+MIN_SOURCE_PX = 700          # below this the print looks soft even on a phone
 SEARCH_LIMIT = 24
 
 # Licenses we may legally use on a monetised YouTube channel, after cropping
@@ -152,77 +151,30 @@ def pick_best(pages):
     return None, rejected
 
 
-# A landscape source may lose this fraction of its width to gain vertical size.
-# Beyond this the subject itself starts getting clipped, which defeats the point
-# of using the real photograph.
-MAX_SIDE_CROP = 0.20
+MAX_SIDE = 1800   # the renderer prints it on a ~3 world-unit sheet; more is wasted
 
 
-def _dark_fill(img, w, h):
-    """Blurred blow-up of the source, darkened hard and graded to the edges.
-
-    A plain blur of a photo with a white sky just yields a flat grey slab. The
-    channel's look is dark and vignetted, so the fill is pushed most of the way
-    to black and darkened further top and bottom — the archival frame then reads
-    as sitting on a deliberate matte instead of floating in dead space.
-    """
-    src_w, src_h = img.size
-    bg_w = max(w, int(h * src_w / src_h))
-    bg = img.resize((bg_w, h), Image.LANCZOS)
-    bg = bg.crop(((bg_w - w) // 2, 0, (bg_w - w) // 2 + w, h))
-    bg = bg.filter(ImageFilter.GaussianBlur(34))
-    bg = ImageEnhance.Brightness(bg).enhance(0.26)
-
-    arr = np.asarray(bg).astype(np.float32)
-    rows = np.linspace(-1.0, 1.0, h, dtype=np.float32)
-    falloff = np.clip(1.10 - 0.85 * np.abs(rows) ** 1.5, 0.10, 1.0)
-    arr *= falloff[:, None, None]
-    return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
-
-
-def to_vertical(img):
-    """1080x1920 without distorting or decapitating the subject.
-
-    build_video.py hard-resizes whatever it is given onto the overscan canvas,
-    so anything not already 9:16 would come out stretched — this has to hand
-    back an exact 1080x1920 frame.
-    """
+def to_print(img):
+    """Keep the photograph's own framing - the renderer lays it on the desk as
+    a physical print, so nothing is cropped to 9:16 any more."""
     img = img.convert("RGB")
-    w, h = img.size
-    target_ratio = TARGET_W / TARGET_H
+    k = MAX_SIDE / max(img.size)
+    if k < 1:
+        img = img.resize((round(img.width * k), round(img.height * k)), Image.LANCZOS)
+    return img
 
-    if abs((w / h) - target_ratio) < 0.02:
-        return img.resize((TARGET_W, TARGET_H), Image.LANCZOS)
 
-    if w / h < target_ratio:
-        # Taller than 9:16 — safe to crop height, subjects sit centred
-        nh = int(w / target_ratio)
-        img = img.crop((0, (h - nh) // 2, w, (h - nh) // 2 + nh))
-        return img.resize((TARGET_W, TARGET_H), Image.LANCZOS)
-
-    # Wider than 9:16. Trim a bounded amount off the sides first: every pixel
-    # of width dropped buys height in the final frame, and a photo that fills
-    # 55% of a Short reads far better than one filling 39%.
-    min_w = max(int(w * (1.0 - MAX_SIDE_CROP)), int(h * target_ratio))
-    if min_w < w:
-        off = (w - min_w) // 2
-        img = img.crop((off, 0, off + min_w, h))
-        w = min_w
-
-    fg_h = max(1, int(TARGET_W * h / w))
-    if fg_h >= TARGET_H:
-        return img.resize((TARGET_W, TARGET_H), Image.LANCZOS)
-
-    canvas = _dark_fill(img, TARGET_W, TARGET_H)
-    canvas.paste(img.resize((TARGET_W, fg_h), Image.LANCZOS), (0, (TARGET_H - fg_h) // 2))
-    return canvas
+def _query(scene):
+    v = scene.get("visual") or {}
+    if v.get("shot") != "photo":
+        return ""
+    return (v.get("query") or scene.get("real_media_query") or "").strip()
 
 
 def fetch_scene(scene, session, dry_run=False):
     sid = scene["scene_id"]
-    query = (scene.get("real_media_query") or "").strip()
+    query = _query(scene)
     if not query:
-        print(f"[{sid}] no real_media_query - leaving for AI generation")
         return None
 
     print(f"[{sid}] searching Commons: {query!r}")
@@ -236,14 +188,15 @@ def fetch_scene(scene, session, dry_run=False):
     for title, lic in rejected[:3]:
         print(f"      rejected ({lic}): {title}")
     if not best:
-        print(f"[{sid}] no license-cleared match among {len(pages)} results - AI will fill this scene")
+        print(f"[{sid}] !! no license-cleared match among {len(pages)} results - "
+              "rewrite this scene's visual as a non-photo shot (see 01_content_agent.md)")
         return None
 
     print(f"      match: {best['title']} [{best['license']}] {best['width']}x{best['height']}")
     if dry_run:
         return {**best, "scene_id": sid, "query": query, "downloaded": False}
 
-    out_path = os.path.join(ASSETS_DIR, f"image_{sid}.png")
+    out_path = os.path.join(ASSETS_DIR, f"photo_{sid}.jpg")
     try:
         resp = session.get(best["url"], timeout=60)
         resp.raise_for_status()
@@ -251,7 +204,7 @@ def fetch_scene(scene, session, dry_run=False):
         with open(tmp, "wb") as f:
             f.write(resp.content)
         with Image.open(tmp) as im:
-            to_vertical(im).save(out_path, "PNG")
+            to_print(im).save(out_path, "JPEG", quality=92)
         os.remove(tmp)
     except Exception as e:
         print(f"[{sid}] !! download/convert failed: {e}")
@@ -305,12 +258,16 @@ def main():
         with open(CREDITS_PATH, "w", encoding="utf-8") as f:
             json.dump(credits, f, indent=2, ensure_ascii=False)
 
-    total = len(data["scenes"]) if not only else len(only)
-    print(f"\nReal media: {got}/{total} scene(s). Remaining scenes need generate_images.py.")
+    wanted = [sc["scene_id"] for sc in data["scenes"] if _query(sc) and (not only or sc["scene_id"] in only)]
+    missing = [sid for sid in wanted if str(sid) not in credits]
+    print(f"\nReal media: {got}/{len(wanted)} photo shot(s) fetched.")
+    if missing and not dry_run:
+        print(f"!! photo shots with no usable photograph: {missing}")
     if got and not dry_run:
         need = [c for c in credits.values() if c["attribution_required"]]
         print(f"Credits written to {CREDITS_PATH} ({len(need)} require attribution in the description).")
+    return 2 if (missing and not dry_run) else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

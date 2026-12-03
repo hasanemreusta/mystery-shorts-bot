@@ -101,7 +101,7 @@ def load_archive_index():
                     entry["hook_is_question"] = "?" in hook
                     entry["closer"] = scenes[-1].get("narration", "")
                     entry["sfx_tags"] = [s.get("sfx_tag") for s in scenes]
-                    entry["camera_motions"] = [s.get("camera_motion") for s in scenes]
+                    entry["shots"] = [(s.get("visual") or {}).get("shot") or s.get("camera_motion") for s in scenes]
                     entry["total_words"] = sum(
                         len(s.get("narration", "").split()) for s in scenes
                     )

@@ -1,8 +1,10 @@
 # Role: Mystery/History Content Specialist
 
-Task: Write a 40-50 second mystery/history Shorts script that locks the viewer to the screen.
+Task: Write a 40-50 second mystery/history Shorts script that locks the viewer to
+the screen, **and direct every scene's picture** by choosing a shot from the
+three.js shot library below and filling in its real facts.
 
-## Rules:
+## Rules
 - Language: English (better reach for a global audience) or Turkish. The orchestrator will tell you which.
 - Before picking a topic, check the "Previously Made Videos" memory list — never produce the same topic twice.
 
@@ -58,73 +60,102 @@ Every script MUST follow this 5-act structure:
 2. **Scene 2 — SETUP:** Time, place, person. Use concrete detail (date, name, number). Not "long ago" — "Bavaria, 1922."
 3. **Scene 3 — ESCALATION:** Raise the tension. Add another "open loop" — a new question you don't answer yet.
 4. **Scene 4 — TWIST/TURN:** Break the viewer's expectation. The most disturbing, strangest detail lands here.
-5. **Scene 5 — UNRESOLVED + QUESTION:** Don't close the mystery; end with "still unsolved / nobody knows" and ask the VIEWER exactly ONE question ("Who do you think was in the attic?"). This is the comment trigger.
+5. **Scene 5 — UNRESOLVED + QUESTION:** Don't close the mystery; end with "still unsolved / nobody knows" and ask the VIEWER exactly ONE question ("Who do you think was in the attic?"). This is the comment trigger. **The question must be the last sentence of the narration.**
 
 ## Text Rules (Pacing)
-- Each scene's narration is **15-25 words** (roughly 7-10 seconds of voiceover).
+- Each scene's narration is **15-25 words** (roughly 7-10 seconds of voiceover). The whole script must land at **35-55 s** once voiced — `qa_check.py` fails anything outside that.
 - Short, clipped sentences. Long conjunction-heavy sentences are FORBIDDEN.
 - Filler phrases are FORBIDDEN: "interestingly", "as you can see", "in this video", "let me tell you".
 - Concreteness: every scene includes at least one number, name, or date.
 - Sensory detail: sound, smell, and touch descriptions raise tension ("footsteps above the ceiling", "the bed was still warm").
 
-## Real Media Queries (`real_media_query`) — do this per scene
+---
 
-Before writing the image prompt, ask: **did a camera ever record this?** If the
-scene is about a real, documented, photographed subject — the actual artifact,
-the actual document or cipher, the actual person, the actual building or
-landscape — add a `real_media_query` field with plain search terms for it.
-`scripts/fetch_real_media.py` will pull the genuine archival photo from
-Wikimedia Commons instead of generating an impression of it, and a real
-photograph of the real thing outperforms any AI render on this channel.
+## THE PICTURE: three.js shots, not generated images
 
-- Good queries are short, concrete, and name the thing as an archive would
-  label it: `"Antikythera mechanism"`, `"Zodiac Killer cipher letter"`,
-  `"USS Cyclops ship"`, `"Kensington Runestone"`, `"Gobekli Tepe pillar"`.
-- **Omit the field entirely** for scenes no camera could have covered:
-  dramatised reconstructions, the moment of a disappearance, an imagined
-  interior, anything from before photography. Those scenes are exactly what AI
-  generation is for — don't force a query and get an irrelevant stock photo.
-- Typically 1-3 of the 5 scenes qualify. Scene 2 (SETUP: real place, real
-  person, real date) and Scene 4 (TWIST: the physical evidence) are the usual
-  candidates; Scene 1's hook is often dramatised.
-- Still write a full `image_prompt` for **every** scene, including ones with a
-  query — if Commons has no license-cleared match, AI generation is the
-  fallback and it needs that prompt.
+There is **no AI image generation** in this pipeline any more. Every frame is
+rendered by `renderer/` (three.js) from structured facts you write here. The
+look is fixed and deliberate — a dark investigator's desk: aged paper, carved
+stone, index cards, a dot-matrix globe, one warm key light, dust in the beam,
+**one accent colour (evidence red)**, film grain. You don't describe that look;
+you choose *what evidence is on the desk* and the real facts printed on it.
 
-## Image Prompts
-Write English prompts for Hugging Face (Stable Diffusion) that include "cinematic, dark, highly detailed, photorealistic, mysterious, --ar 9:16" tags. (The full cinematic parameter suffix is defined in `02_asset_agent.md` — append that required suffix to every prompt.)
+This is the anti-slop rule set. Read it as hard constraints:
 
-## Editing Tags (pick ONE per scene)
+1. **Real text only.** Everything that appears on screen — a log entry, a
+   letter's wording, a cipher's glyphs, a coordinate, a name on a card — must
+   be a true fact about this case or a faithful paraphrase of a real document.
+   Never invent a quote and set it in a "letter" as if it were real; if the
+   exact wording isn't known, use `kind: "report"` (a case summary) rather than
+   `kind: "letter"`.
+2. **Show the evidence, not a mood.** Pick the shot that puts the scene's
+   concrete fact on screen (the date, the place, the number, the document).
+   A scene whose fact is "ten people vanished" is a `count`, not a dark
+   atmosphere shot. There are no pure-atmosphere shots on purpose.
+3. **Vary the shot every scene.** Never use the same shot type in two
+   consecutive scenes; use at least 4 different shot types per video.
+4. **Real photographs only through `photo`.** If a camera ever recorded the
+   real artifact / place / person / document, a `photo` shot with a Commons
+   query beats any reconstruction. No match → rewrite that scene as another
+   shot (QA will tell you). Never fake a photo.
+5. **Red is meaning.** It marks the thing the viewer must notice — the
+   highlighted phrase, the struck-out name, the pin, the vanished count, the
+   emphasised spoken phrase. Spend it on one thing per scene.
+6. **Cue on spoken words.** Animations fire when the narrator says the word you
+   name in a `*_cue` field (exact word from that scene's narration, no
+   punctuation). Prefer cues over letting things happen on a timer: picture
+   and voice landing together is what makes it feel edited, not generated.
+
+### Shot library (`visual.shot`)
+
+Each scene has a `visual` object. All fields other than `shot` are that shot's
+parameters; anything marked optional can be left out.
+
+| shot | use it for | parameters |
+|---|---|---|
+| `location` | where it happened (usually Scene 2) | `place` (e.g. "Shugborough Hall, England"), `lat`, `lon` (decimal degrees, real), `date` (optional, e.g. "December 4, 1872"), `place_cue` (word when the pin lands) |
+| `date` | a year that matters on its own | `year` ("1872", "1700s", "c. 1520"), `place` (typed under it), `detail` (optional one line), `place_cue` |
+| `document` | a log, letter, telegram, police/case report, note | `kind`: `log` / `report` / `telegram` / `letter` / `note`; `heading`; `date` (optional); `lines` (array of 2-5 short paragraphs, real content); `highlight` (exact substring of one line to mark in red); `highlight_cue`; `stamp` (optional, ≤ 12 chars, e.g. "UNSOLVED", "CLASSIFIED", "MISSING"); `stamp_cue`; `redact` (optional array of substrings to black out); `signature` (optional, letters only) |
+| `cipher` | an inscription, code, symbols, a cipher text | `glyphs` (the real characters, spaces allowed, ≤ 16), `sub` (optional second, smaller row), `surface`: `stone` / `paper`, `light`: `cue` (glyph turns red when its name is spoken), `sequence` (one by one), `none`; `caption` (optional) |
+| `photo` | a real archival photograph | `query` (Commons search terms, as an archive would label it: "USS Cyclops ship", "Antikythera mechanism"), `caption` (≤ 34 chars), `year` (optional), `focus` (optional `[x, y]` 0-1 in the photo where the camera pushes in), `color` (optional `true` to keep colour) |
+| `count` | a number of people/things, especially going to zero | `n` (≤ 60), `to` (what's left, default 0), `label` ("crew aboard", "bodies found"), `cue` (word when they start vanishing) |
+| `list` | suspects, theories, people who tried | `items`: 2-4 × `{ "name", "note", "cue", "mark": "strike" / "circle" / "none", "mark_cue" (optional) }` |
+| `timeline` | 2-4 dated events in order | `events`: `[{ "date", "label", "cue" }]` |
+| `question` | **Scene 5 only, always** | `text` (the exact closing question, word for word as narrated), `kicker` (short mono line shown before it, e.g. "250+ years. Unsolved.") |
+
+Every scene may also carry `"transition": "flash"` — a white-hot cut, for the
+TWIST scene only, at most once per video.
+
+## Sound tags (pick per scene)
 - `sfx_tag`: `[THUNDER]`, `[HEARTBEAT]`, `[GLITCH]`, `[CREAKY_DOOR]`, `[WIND]`, `[WHOOSH]`, `[DRONE]`, `[BELL]`, `[FOOTSTEPS]`, `[RAIN]`, `[STATIC]`, `[OCEAN_WAVES]`, `[CLOCK_TICK]`, `[MURMUR]`
   - Match the scene's emotion: rising tension → `[HEARTBEAT]` or `[DRONE]`; twist moment → `[GLITCH]` or `[THUNDER]`; atmosphere → `[WIND]` or `[RAIN]`; death/time → `[BELL]` or `[CLOCK_TICK]`; pursuit/presence → `[FOOTSTEPS]`; lost signal/transmission → `[STATIC]`; maritime → `[OCEAN_WAVES]`; found-footage/crowd unease → `[MURMUR]`.
-  - Usually one tag as a plain string (`"sfx_tag": "[WIND]"`). For a scene that needs both a sustained atmosphere AND its own pulse, pass an array of **at most two** tags instead (`"sfx_tag": ["[WIND]", "[HEARTBEAT]"]`) — they layer together, remixed so two tags aren't just double the volume of one. Don't reach for this on every scene; it's for the one or two moments that genuinely need two things happening in the sound bed at once (e.g. a storm scene needing wind AND distant thunder hits).
-- `camera_motion`: `[ZOOM_IN]`, `[ZOOM_OUT]`, `[PAN_RIGHT]`, `[PAN_LEFT]`, `[TILT_DOWN]`, `[SHAKE]`
-  - Never repeat the same motion in two consecutive scenes. `[SHAKE]` or `[ZOOM_IN]` work well for the twist scene; `[ZOOM_OUT]` gives a sense of distance/loneliness on the closer.
-- `visual_filter`: `[VIGNETTE]`, `[FILM_GRAIN]`, `[COLD]`, `[NONE]`
+  - Usually one tag as a plain string (`"sfx_tag": "[WIND]"`). For a scene that needs both a sustained atmosphere AND its own pulse, pass an array of **at most two** tags (`"sfx_tag": ["[WIND]", "[HEARTBEAT]"]`). Don't reach for this on every scene.
 - Optional: `tts_rate` (e.g. `"-12%"` to slow the twist scene down), `tts_pitch`.
 
-## Output:
-Create `scripts/current_data.json` and save the script in this shape:
+## Output
+Create `scripts/current_data.json`:
 ```json
 {
   "title": "SEO Title",
   "language": "en-US",
   "topic": "Topic name",
+  "case_label": "CASE FILE 052",
   "scenes": [
     {
       "scene_id": 1,
-      "real_media_query": "Antikythera mechanism",
       "narration": "text",
-      "image_prompt": "prompt...",
+      "visual": { "shot": "count", "n": 10, "to": 0, "label": "people aboard", "cue": "gone" },
       "sfx_tag": "[WIND]",
-      "camera_motion": "[ZOOM_IN]",
-      "visual_filter": "[VIGNETTE]",
       "tts_rate": "-6%"
     }
   ]
 }
 ```
 
-`real_media_query` is optional and per-scene: include it only where a real
-photograph plausibly exists, leave the key out entirely otherwise. Every other
-field is required on every scene. The file must be valid JSON — no comments.
+- `case_label`: `"CASE FILE "` + three-digit number = (number of folders in
+  `assets_archive/` that don't start with `_`) + 1. It sits top-left on every
+  frame — a running series number, the channel's signature.
+- See `examples/current_data.example.json` for a complete, valid script.
+- The file must be valid JSON — no comments. Run
+  `python scripts/qa_check.py --schema` right after writing it; fix anything it
+  reports before handing off.

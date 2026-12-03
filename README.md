@@ -14,7 +14,7 @@
 
 A single LLM orchestrator (this repo is designed to run under [Claude Code](https://claude.com/claude-code), driven by [`CLAUDE.md`](CLAUDE.md)) plans and executes a 7-stage content pipeline, delegating each stage to a specialized **agent** — a scoped, single-responsibility prompt with its own rules, inputs, and output contract. Every stage writes a physical artifact to disk before the next one is allowed to start, and a dedicated QA gate can reject and re-run any stage that produces bad output.
 
-The result, on a good run: a fully-edited 40-55 second vertical video — karaoke-style word-highlighted subtitles, Ken Burns camera motion, procedurally synthesized sound effects, background music, cinematic color grading — uploaded to YouTube as an unlisted/private Short, ready for human review before going public.
+The result, on a good run: a fully-edited 40-55 second vertical video — every frame rendered in three.js (no AI-generated images), word-exact subtitles, procedurally synthesized sound effects, background music, -14 LUFS mastering — uploaded to YouTube as an unlisted/private Short, ready for human review before going public.
 
 This project exists as a portfolio piece demonstrating **practical multi-agent orchestration**: how to decompose a creative, multi-modal production pipeline (text → speech → images → video → publishing) into agents with clean interfaces, verifiable outputs, and a human-in-the-loop safety gate at the point that matters (publishing).
 
@@ -27,11 +27,11 @@ flowchart TD
     A0b["00b · Topic Research (if pool < 3)<br/>WebSearch demand signals → data/topic_candidates.md"] --> A1
     A1["01 · Content Agent<br/>writes the 5-scene script"] --> A7
     A7["07 · NLP Optimizer<br/>sharpens the hook & pacing"] --> A2
-    A2["02 · Asset Agent<br/>TTS voiceover + real archive photos, AI for the rest"] --> A5
+    A2["02 · Asset Agent<br/>TTS + word timings, real archive photos, sound mix"] --> A5
     A5{"05 · QA Agent<br/>duration & format checks"}
     A5 -- fail --> A2
     A5 -- pass --> A3
-    A3["03 · Editor Agent<br/>Whisper subtitles, SFX, BGM, render"] --> A6
+    A3["03 · Render Director<br/>three.js stills → visual QA → full render"] --> A6
     A6["06 · Cross-Platform Agent<br/>YouTube + TikTok metadata"] --> A4
     A4["04 · Publisher Agent<br/>uploads as Private"]
     A4 --> H["👤 Human review → make Public"]
@@ -44,9 +44,9 @@ flowchart TD
 | 0b | [Research Agent](agents/00_research_agent.md) (conditional) | web search → `data/topic_candidates.md` | — (LLM-authored, WebSearch) |
 | 1 | [Content Agent](agents/01_content_agent.md) | insights + candidate pool → `scripts/current_data.json` (5-scene script) | — (LLM-authored) |
 | 2 | [NLP Optimizer](agents/07_nlp_optimizer_agent.md) | raw script → sharpened hook + tightened pacing | — (LLM-authored) |
-| 3 | [Asset Agent](agents/02_asset_agent.md) | script → narration audio + scene images | `generate_audio.py`, `fetch_real_media.py`, `generate_images.py`, `generate_images_fallback.py` |
+| 3 | [Asset Agent](agents/02_asset_agent.md) | script → narration + word timeline, archive photos, final sound mix | `generate_voice.py`, `fetch_real_media.py`, `mix_audio.py` |
 | 4 | [QA Agent](agents/05_qa_agent.md) | assets → pass/fail report | `qa_check.py` |
-| 5 | [Editor Agent](agents/03_editor_agent.md) | assets → final `.mp4` | `build_video.py`, `verify_mp4.py` |
+| 5 | [Render Director](agents/03_editor_agent.md) | script + assets → final `.mp4` | `renderer/render.mjs`, `verify_mp4.py` |
 | 6 | [Cross-Platform Agent](agents/06_cross_platform_agent.md) | script + video → `scripts/platform_metadata.json` | — (LLM-authored) |
 | 7 | [Publisher Agent](agents/04_publisher_agent.md) | video + metadata → uploaded Short | `upload_video.py` |
 
@@ -101,62 +101,88 @@ USS Cyclops was shot at anchor in 1911. An AI impression of any of those loses
 to the real thing — viewers can tell, and "this is genuinely the artifact"
 is itself a reason to keep watching.
 
-[`scripts/fetch_real_media.py`](scripts/fetch_real_media.py) runs before image
-generation. For each scene the Content Agent tagged with a `real_media_query`,
-it searches Wikimedia Commons, takes the best match, and normalises it to
-1080x1920 — writing to the same `assets/image_{id}.png` path AI generation uses,
-so nothing downstream needs a special case. Image generation then skips any file
-that already exists, so a real photograph is never silently overwritten.
-
-Two details that matter:
+[`scripts/fetch_real_media.py`](scripts/fetch_real_media.py) handles every
+scene the Content Agent cast as a `photo` shot: it searches Wikimedia Commons
+with the scene's query, takes the best license-cleared match and keeps the
+photograph's own framing — the renderer lays it on the desk as a physical
+print, so nothing gets cropped to 9:16.
 
 - **License filtering is strict.** Only public domain, CC0, CC BY and CC BY-SA
   are accepted. NonCommercial is rejected (the channel is monetisable) and
-  NoDerivatives is rejected (every frame is cropped, graded and panned across).
-  Anything with unreadable license metadata is rejected rather than guessed at.
-  Attribution for CC BY / CC BY-SA lands in `assets/media_credits.json` and the
-  Cross-Platform Agent is required to put it in the description.
-- **Landscape sources don't get decapitated.** Most archive photography is 4:3
-  or wider, and a centre-crop to 9:16 would cut the subject in half. Instead the
-  frame is trimmed at most 20% on the sides, then seated on a heavily darkened,
-  blurred blow-up of itself with the edges graded down — the whole artifact stays
-  readable and the fill reads as a deliberate matte rather than dead space.
+  NoDerivatives is rejected. Anything with unreadable license metadata is
+  rejected rather than guessed at. Attribution for CC BY / CC BY-SA lands in
+  `assets/media_credits.json` and the Cross-Platform Agent is required to put
+  it in the description.
+- **No AI fallback.** A `photo` shot with no usable photograph is rewritten as
+  another shot type. A fake photo of a real case is exactly the slop this
+  channel is built to avoid.
 
-Scenes no camera could have covered — the moment of a disappearance, a
-dramatised interior, anything pre-photography — keep using AI generation. That
-split is the point: real where real exists, generated where it doesn't.
+## The picture: a three.js renderer instead of generated images
 
-## The "quality engine" inside the Editor Agent
+Early videos used FLUX stills with Ken Burns motion — the same look as every
+other faceless channel. v3 replaced that whole stage. The Content Agent no
+longer writes image prompts; it **casts each scene as a shot** from a fixed
+library and fills in the real facts:
 
-The bulk of the interesting engineering lives in [`scripts/build_video.py`](scripts/build_video.py):
+| shot | what's on screen |
+|---|---|
+| `location` | dot-matrix globe from Natural Earth coastlines, turning to the real lat/lon; pin + typed coordinates |
+| `date` | the year in a serif, digits rolling into place like a mechanical counter |
+| `document` | a log / letter / telegram / report as real paper on a desk; the key phrase marked in red on its cue word; optional ink stamp |
+| `cipher` | the actual glyphs cut into a stone height-map, found by a raking torch, painted red as they're named |
+| `photo` | a real archival photograph as a taped print with a typed caption card |
+| `count` | N figures under one light that go out one by one, leaving red rings |
+| `list` | index cards (suspects, theories, who tried) struck through on cue |
+| `timeline` | dated markers along a line the camera travels down |
+| `question` | the closing question typeset word-by-word with the voice |
 
-- **Karaoke subtitles** — `openai-whisper` extracts word-level timestamps from each narration clip; consecutive words are grouped into 2-3 word chunks, rendered in white, with the currently-spoken word highlighted yellow.
-- **Phrase-level narration emphasis** — `edge-tts`'s public API flatly rejects real SSML (it XML-escapes whatever text you give it, so `<break/>`/`<emphasis>` tags just get read aloud as text). [`scripts/generate_audio.py`](scripts/generate_audio.py) gets phrase-level dynamics anyway: the NLP Optimizer may wrap one key phrase per script in `**asterisks**`, and the script splits the narration into separate synthesis calls — the marked phrase gets a slower rate, a deeper pitch, and a short breath-pause before it — then stitches the pieces back into one file. Unmarked narration takes the original single-call path, byte-for-byte unchanged.
-- **Ken Burns motion** — every still image is rendered 18% oversized and cropped through an eased (`smoothstep`) pan/zoom/shake window, so nothing ever looks like a static slide, and pans never stretch the source image.
-- **Procedural SFX synthesis** — 14 effects (thunder, heartbeat, wind, glitch, drone, bell, footsteps, creaky door, whoosh, rain, static, ocean waves, clock tick, distant murmur) are all synthesized from scratch with NumPy (band-passed noise, detuned sine layers, envelope shaping) — no sample library required. A scene can layer up to two tags at once (e.g. wind + heartbeat) for a richer bed without doubling the volume.
-- **Cinematic color grading** — an automatic S-curve contrast + desaturation + cooled-shadow grade is applied to every scene, with an optional stronger teal cast for `[COLD]`-tagged scenes.
-- **Atmospheric filters** — vignette, film grain, and cold-grade are composited per-scene based on tags chosen by the Content Agent.
-- **Broadcast loudness mastering** — the finished mix lands near -19 LUFS on its own, but short-form feeds normalise to about -14 LUFS and only ever turn *loud* uploads down. A two-pass EBU R128 pass masters every render to -14 LUFS / -1 dBTP (video stream-copied, so image quality is untouched) — otherwise the video plays back noticeably quieter than everything around it in the feed.
+The art direction is fixed and shared: a dark desk, one warm key light, dust
+in the beam, aged paper and stone generated procedurally, one accent colour
+(evidence red) that is spent only on the thing the viewer must notice, film
+grain, vignette, lens fringing, ACES tonemapping. A running `CASE FILE nnn`
+label ties the videos into a series.
 
-All of this is driven entirely by tags (`sfx_tag`, `camera_motion`, `visual_filter`, `tts_rate`) that the Content Agent chooses per-scene when it writes the script — the editor is a deterministic renderer, the creative decisions happen upstream in the LLM stage.
+How it renders ([`renderer/`](renderer/)):
+
+- **Frame-exact, deterministic.** `render.mjs` opens the page in headless
+  Edge/Chrome (system browser, GPU via ANGLE) and calls `renderFrame(t)` per
+  frame; nothing runs on a wall clock, so a re-render is identical. JPEG frames
+  stream straight into ffmpeg with the sound mix.
+- **Picture cut to the voice.** [`generate_voice.py`](scripts/generate_voice.py)
+  keeps edge-tts's own WordBoundary events from synthesis (no Whisper pass, no
+  guessing), so subtitles are word-exact and every animation can fire on a
+  spoken word (`highlight_cue: "Nobody"`, `place_cue: "Staffordshire"`).
+- **Subtitles with restraint.** Condensed sans, sentence case, up to four
+  words, unspoken words dimmed, a thin red underline tracking the voice; the
+  `**emphasised**` phrase is the only red text.
+- **Stills before the render.** `render.mjs --stills` writes a few frames per
+  scene in seconds; the QA Agent looks at them (cut-off text, collisions,
+  blown-out frames, wrong facts) before the full render runs.
+- **Sound.** 14 procedurally synthesized SFX ([`sound_design.py`](scripts/sound_design.py)),
+  a soft air-push on every cut, music ducked under the voice, two-pass EBU R128
+  mastering to -14 LUFS ([`mix_audio.py`](scripts/mix_audio.py)).
+- **Phrase-level emphasis.** edge-tts escapes real SSML, so one `**phrase**`
+  per script is synthesized as its own slower, deeper call with a breath-pause
+  before it and stitched back, with its word timings shifted to match.
 
 ## Tech stack
 
 | Concern | Tool |
 |---|---|
 | Orchestration | Claude Code (`CLAUDE.md` + `agents/*.md`) |
-| Text-to-speech | [edge-tts](https://github.com/rany2/edge-tts) (`en-US-ChristopherNeural`) |
-| Image generation | Hugging Face Inference API (`FLUX.1-schnell`), with a [pollinations.ai](https://pollinations.ai) fallback |
-| Transcription / word timing | [openai-whisper](https://github.com/openai/whisper) |
-| Video composition | [MoviePy](https://github.com/Zulko/moviepy) + NumPy + Pillow |
+| Text-to-speech + word timing | [edge-tts](https://github.com/rany2/edge-tts) (`en-US-ChristopherNeural`, WordBoundary events) |
+| Picture | [three.js](https://threejs.org) in headless Edge/Chrome via [playwright-core](https://playwright.dev) |
+| Map data | [world-atlas](https://github.com/topojson/world-atlas) (Natural Earth, public domain) |
+| Archive photos | Wikimedia Commons API (license-filtered) |
+| Sound | NumPy synthesis + ffmpeg loudnorm |
+| Encoding | ffmpeg (bundled via `imageio-ffmpeg`), H.264 + AAC |
 | Publishing | YouTube Data API v3 (`google-api-python-client`, OAuth 2.0) |
 
 ## Getting started
 
 ### Prerequisites
-- Python 3.11+
-- `ffmpeg` available on your `PATH` (or set `FFMPEG_BIN_DIR` in `.env`)
-- A [Hugging Face](https://huggingface.co/settings/tokens) access token
+- Python 3.11+ and Node.js 18+
+- A Chromium-based browser (Edge ships with Windows; set `CHROME_PATH` otherwise)
 - A Google Cloud project with the **YouTube Data API v3** and **YouTube Analytics API** enabled,
   and an OAuth 2.0 **Desktop app** client (`client_secrets.json`)
 
@@ -166,7 +192,7 @@ All of this is driven entirely by tags (`sfx_tag`, `camera_motion`, `visual_filt
 git clone https://github.com/hasanemreusta/mystery-shorts-bot.git
 cd mystery-shorts-bot
 pip install -r requirements.txt
-cp .env.example .env   # then fill in HF_TOKEN
+cd renderer && npm install && cd ..
 ```
 
 Place your downloaded OAuth client file at `scripts/client_secrets.json` (git-ignored, never commit this).
@@ -176,17 +202,20 @@ Place your downloaded OAuth client file at `scripts/client_secrets.json` (git-ig
 Each stage is a standalone script that reads/writes `scripts/current_data.json`. See [`examples/current_data.example.json`](examples/current_data.example.json) for the schema the Content Agent produces.
 
 ```bash
-python scripts/generate_audio.py      # narration -> assets/audio_*.mp3
-python scripts/generate_images.py     # scene art -> assets/image_*.png
-python scripts/qa_check.py            # pass/fail report
-python scripts/build_video.py         # -> output/final_short.mp4
+python scripts/qa_check.py --schema   # validate the script + shot list
+python scripts/generate_voice.py      # -> assets/voice.wav + timeline.json
+python scripts/fetch_real_media.py    # photo shots -> assets/photo_*.jpg
+python scripts/mix_audio.py           # -> assets/mix.wav (-14 LUFS)
+python scripts/qa_check.py            # assets gate
+node renderer/render.mjs --stills     # a few frames per scene -> output/stills/
+node renderer/render.mjs              # -> output/final_short.mp4
 python scripts/verify_mp4.py output/final_short.mp4
 python scripts/upload_video.py        # uploads as Private
 ```
 
 ### Run the full pipeline
 
-The intended usage is to hand [`CLAUDE.md`](CLAUDE.md) to Claude Code as project instructions and let the orchestrator drive all 7 agents end to end — it will pick an unused topic, write the script, generate media, gate on QA, edit, and upload, writing every intermediate artifact to disk along the way.
+The intended usage is to hand [`CLAUDE.md`](CLAUDE.md) to Claude Code as project instructions and let the orchestrator drive all 7 agents end to end — it will pick an unused topic, write the script, voice it, render it, gate on QA, and upload, writing every intermediate artifact to disk along the way.
 
 ## Project structure
 
@@ -195,27 +224,29 @@ The intended usage is to hand [`CLAUDE.md`](CLAUDE.md) to Claude Code as project
 ├── CLAUDE.md                    # orchestrator instructions (auto-loaded by Claude Code)
 ├── agents/                      # one scoped prompt per pipeline stage
 ├── examples/                    # sample current_data.json / platform_metadata.json
+├── renderer/                    # three.js renderer
+│   ├── render.mjs               # headless browser -> frames -> ffmpeg
+│   └── web/                     # main.js (engine + post), subs.js, lib.js, shots/*.js
 ├── scripts/                     # the deterministic Python side of each agent
-│   ├── generate_audio.py
-│   ├── generate_images.py
-│   ├── generate_images_fallback.py
+│   ├── generate_voice.py
+│   ├── fetch_real_media.py
+│   ├── sound_design.py
+│   ├── mix_audio.py
 │   ├── qa_check.py
-│   ├── build_video.py
 │   ├── verify_mp4.py
 │   └── upload_video.py
-├── requirements.txt
-└── .env.example
+└── requirements.txt
 ```
 
 Generated at runtime and never committed: `assets/`, `output/`, `assets_archive/`, `scripts/current_data.json`, `scripts/platform_metadata.json` (see [`.gitignore`](.gitignore)).
 
 ## Design notes
 
-**Why agents instead of one big prompt.** Each stage in `agents/*.md` is narrow and single-responsibility: it knows its inputs, its output contract, and nothing else. A failure (an image API returning 402, a render producing a truncated `.mp4`) is attributable to exactly one stage. Stages are independently improvable — the Editor Agent's rendering logic has gone through several iterations without touching how scripts are written, because the interface between stages is a stable JSON file (`scripts/current_data.json`), not shared in-process state. And it creates a natural place for a quality gate: the QA Agent sits between asset generation and the (slow, expensive) video render specifically so a bad TTS clip or malformed image never wastes a 10+ minute render.
+**Why agents instead of one big prompt.** Each stage in `agents/*.md` is narrow and single-responsibility: it knows its inputs, its output contract, and nothing else. A failure (a TTS call returning nothing, a render producing a truncated `.mp4`) is attributable to exactly one stage. Stages are independently improvable — the Editor Agent's rendering logic has gone through several iterations without touching how scripts are written, because the interface between stages is a stable JSON file (`scripts/current_data.json`), not shared in-process state. And it creates a natural place for a quality gate: the QA Agent sits between asset generation and the (slow, expensive) video render specifically so a bad TTS clip, a missing photo or a broken shot list never wastes a render.
 
 **Failure philosophy: never destroy a good state.** Two rules the orchestrator enforces on every run: (1) never overwrite a ready-but-unpublished render — if `output/final_short.mp4` already passed QA but couldn't be uploaded (e.g. an expired OAuth token), the next run must not regenerate new content over it; and (2) never upload an unverified file — `verify_mp4.py` runs a real ffmpeg decode pass before every upload, so a file with a missing `moov atom` (the signature of a render interrupted mid-write) fails loudly here instead of silently reaching YouTube as a broken video.
 
-**Per-scene retries, not per-run retries.** Image generation is the flakiest step (rate limits, transient errors from the inference API). Rather than retrying the whole pipeline, `generate_images.py` retries each scene independently before falling back to a keyless provider (`generate_images_fallback.py`) for just the scenes that failed — so one flaky scene never wastes the four that already succeeded.
+**Facts in, pixels out.** The LLM decides *what* is on screen (which document, which coordinates, which glyphs, which word triggers the red mark); deterministic code decides *how it looks*. That split is what keeps the output from reading as generated: the model never paints pixels, so it can't produce the uncanny hands, melted text and interchangeable moody stills that mark AI slop, and the series look stays identical from video to video.
 
 **Topic memory lives outside the repo.** The orchestrator is expected to consult a persistent record of previously-produced topics before picking a new one, so the channel never repeats a story. That record is intentionally kept outside version control — it's operational state about *this specific channel's* publishing history, not source code. Anyone forking this repo for their own channel starts with no history and should wire up their own equivalent (a database, a flat file, a memory tool — the pipeline doesn't care how it's stored, only that a check happens before Stage 1).
 
