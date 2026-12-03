@@ -1,22 +1,27 @@
 # Mystery Shorts Bot
 
-**An autonomous, multi-agent content pipeline that researches, writes, voices, illustrates, edits, and publishes "Historical Mysteries" YouTube Shorts / TikTok videos — end to end, with no human in the loop until final review.**
+**An autonomous, multi-agent content pipeline that researches, writes, voices, renders (in three.js — no AI-generated images) and publishes "Historical Mysteries" YouTube Shorts, end to end, with no human in the loop until final review.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/)
+[![three.js](https://img.shields.io/badge/render-three.js-black?logo=threedotjs)](https://threejs.org/)
 [![YouTube](https://img.shields.io/badge/YouTube-@UnsealedLogs-red?logo=youtube)](https://www.youtube.com/channel/UCjVhyRSGpQWqnPZ7sxJJVog)
 
 ---
 
 **🎬 This isn't a demo — it's live.** [Unsealed Logs](https://www.youtube.com/channel/UCjVhyRSGpQWqnPZ7sxJJVog) is the YouTube channel of videos produced end to end by this exact pipeline.
 
+![Five frames from one video: a year counter, a dot-matrix globe, index cards, a case report with a red stamp, and the closing question](docs/shots.jpg)
+
+<sub>Frames from one episode ("The Wanggongchang Explosion"). Nothing here is a generated image: every frame is a three.js scene built from facts the script supplies — a date, coordinates, a document's text, a name on a card.</sub>
+
 ## What this is
 
 A single LLM orchestrator (this repo is designed to run under [Claude Code](https://claude.com/claude-code), driven by [`CLAUDE.md`](CLAUDE.md)) plans and executes a 7-stage content pipeline, delegating each stage to a specialized **agent** — a scoped, single-responsibility prompt with its own rules, inputs, and output contract. Every stage writes a physical artifact to disk before the next one is allowed to start, and a dedicated QA gate can reject and re-run any stage that produces bad output.
 
-The result, on a good run: a fully-edited 40-55 second vertical video — every frame rendered in three.js (no AI-generated images), word-exact subtitles, procedurally synthesized sound effects, background music, -14 LUFS mastering — uploaded to YouTube as an unlisted/private Short, ready for human review before going public.
+The result, on a good run: a 40-55 second vertical video — every frame rendered in three.js, word-exact subtitles, procedurally synthesized sound effects, background music, -14 LUFS mastering — uploaded to YouTube as a private Short, ready for human review before going public.
 
-This project exists as a portfolio piece demonstrating **practical multi-agent orchestration**: how to decompose a creative, multi-modal production pipeline (text → speech → images → video → publishing) into agents with clean interfaces, verifiable outputs, and a human-in-the-loop safety gate at the point that matters (publishing).
+This project exists as a portfolio piece demonstrating **practical multi-agent orchestration**: how to decompose a creative, multi-modal production pipeline (research → script → speech → rendered scenes → publishing) into agents with clean interfaces, verifiable outputs, and a human-in-the-loop safety gate at the point that matters (publishing).
 
 ## Pipeline architecture
 
@@ -28,7 +33,7 @@ flowchart TD
     A1["01 · Content Agent<br/>writes the 5-scene script"] --> A7
     A7["07 · NLP Optimizer<br/>sharpens the hook & pacing"] --> A2
     A2["02 · Asset Agent<br/>TTS + word timings, real archive photos, sound mix"] --> A5
-    A5{"05 · QA Agent<br/>duration & format checks"}
+    A5{"05 · QA Agent<br/>script, timeline & asset checks"}
     A5 -- fail --> A2
     A5 -- pass --> A3
     A3["03 · Render Director<br/>three.js stills → visual QA → full render"] --> A6
@@ -45,7 +50,7 @@ flowchart TD
 | 1 | [Content Agent](agents/01_content_agent.md) | insights + candidate pool → `scripts/current_data.json` (5-scene script) | — (LLM-authored) |
 | 2 | [NLP Optimizer](agents/07_nlp_optimizer_agent.md) | raw script → sharpened hook + tightened pacing | — (LLM-authored) |
 | 3 | [Asset Agent](agents/02_asset_agent.md) | script → narration + word timeline, archive photos, final sound mix | `generate_voice.py`, `fetch_real_media.py`, `mix_audio.py` |
-| 4 | [QA Agent](agents/05_qa_agent.md) | assets → pass/fail report | `qa_check.py` |
+| 4 | [QA Agent](agents/05_qa_agent.md) | script + assets → pass/fail report (and a visual pass over the stills) | `qa_check.py` |
 | 5 | [Render Director](agents/03_editor_agent.md) | script + assets → final `.mp4` | `renderer/render.mjs`, `verify_mp4.py` |
 | 6 | [Cross-Platform Agent](agents/06_cross_platform_agent.md) | script + video → `scripts/platform_metadata.json` | — (LLM-authored) |
 | 7 | [Publisher Agent](agents/04_publisher_agent.md) | video + metadata → uploaded Short | `upload_video.py` |
@@ -93,12 +98,12 @@ script can still fail QA, a render, or an upload, so the entry only moves to
 `project_made_videos.md` gets its new line. A topic that never shipped stays
 available for the next run instead of being burned for nothing.
 
-## Real footage, not just AI impressions
+## Real footage, never fake footage
 
 These are documented mysteries, so a lot of them were photographed: the actual
 Antikythera mechanism sits in a museum, the Zodiac's Z340 cipher is a scan, the
-USS Cyclops was shot at anchor in 1911. An AI impression of any of those loses
-to the real thing — viewers can tell, and "this is genuinely the artifact"
+USS Cyclops was shot at anchor in 1911. A generated impression of any of those
+loses to the real thing — viewers can tell, and "this is genuinely the artifact"
 is itself a reason to keep watching.
 
 [`scripts/fetch_real_media.py`](scripts/fetch_real_media.py) handles every
@@ -119,8 +124,8 @@ print, so nothing gets cropped to 9:16.
 
 ## The picture: a three.js renderer instead of generated images
 
-Early videos used FLUX stills with Ken Burns motion — the same look as every
-other faceless channel. v3 replaced that whole stage. The Content Agent no
+The first ~60 videos used FLUX stills with Ken Burns motion — the same look as
+every other faceless channel. v3 replaced that whole stage. The Content Agent no
 longer writes image prompts; it **casts each scene as a shot** from a fixed
 library and fills in the real facts:
 
@@ -157,7 +162,8 @@ How it renders ([`renderer/`](renderer/)):
   `**emphasised**` phrase is the only red text.
 - **Stills before the render.** `render.mjs --stills` writes a few frames per
   scene in seconds; the QA Agent looks at them (cut-off text, collisions,
-  blown-out frames, wrong facts) before the full render runs.
+  blown-out frames, wrong facts) before the full render runs. A full render
+  takes about two minutes (roughly 13 fps on an integrated Intel GPU).
 - **Sound.** 14 procedurally synthesized SFX ([`sound_design.py`](scripts/sound_design.py)),
   a soft air-push on every cut, music ducked under the voice, two-pass EBU R128
   mastering to -14 LUFS ([`mix_audio.py`](scripts/mix_audio.py)).
@@ -223,26 +229,30 @@ The intended usage is to hand [`CLAUDE.md`](CLAUDE.md) to Claude Code as project
 .
 ├── CLAUDE.md                    # orchestrator instructions (auto-loaded by Claude Code)
 ├── agents/                      # one scoped prompt per pipeline stage
+├── docs/                        # README imagery
 ├── examples/                    # sample current_data.json / platform_metadata.json
 ├── renderer/                    # three.js renderer
 │   ├── render.mjs               # headless browser -> frames -> ffmpeg
 │   └── web/                     # main.js (engine + post), subs.js, lib.js, shots/*.js
 ├── scripts/                     # the deterministic Python side of each agent
+│   ├── fetch_analytics.py       # retention data -> hook insights
 │   ├── generate_voice.py
 │   ├── fetch_real_media.py
 │   ├── sound_design.py
 │   ├── mix_audio.py
 │   ├── qa_check.py
 │   ├── verify_mp4.py
+│   ├── yt_auth.py               # shared OAuth for upload + analytics
 │   └── upload_video.py
-└── requirements.txt
+├── requirements.txt
+└── LICENSE
 ```
 
 Generated at runtime and never committed: `assets/`, `output/`, `assets_archive/`, `scripts/current_data.json`, `scripts/platform_metadata.json` (see [`.gitignore`](.gitignore)).
 
 ## Design notes
 
-**Why agents instead of one big prompt.** Each stage in `agents/*.md` is narrow and single-responsibility: it knows its inputs, its output contract, and nothing else. A failure (a TTS call returning nothing, a render producing a truncated `.mp4`) is attributable to exactly one stage. Stages are independently improvable — the Editor Agent's rendering logic has gone through several iterations without touching how scripts are written, because the interface between stages is a stable JSON file (`scripts/current_data.json`), not shared in-process state. And it creates a natural place for a quality gate: the QA Agent sits between asset generation and the (slow, expensive) video render specifically so a bad TTS clip, a missing photo or a broken shot list never wastes a render.
+**Why agents instead of one big prompt.** Each stage in `agents/*.md` is narrow and single-responsibility: it knows its inputs, its output contract, and nothing else. A failure (a TTS call returning nothing, a render producing a truncated `.mp4`) is attributable to exactly one stage. Stages are independently improvable — the rendering stage went from MoviePy to three.js without touching how research or publishing work, because the interface between stages is a stable JSON file (`scripts/current_data.json`), not shared in-process state. And it creates a natural place for a quality gate: the QA Agent sits between asset generation and the (slow, expensive) video render specifically so a bad TTS clip, a missing photo or a broken shot list never wastes a render.
 
 **Failure philosophy: never destroy a good state.** Two rules the orchestrator enforces on every run: (1) never overwrite a ready-but-unpublished render — if `output/final_short.mp4` already passed QA but couldn't be uploaded (e.g. an expired OAuth token), the next run must not regenerate new content over it; and (2) never upload an unverified file — `verify_mp4.py` runs a real ffmpeg decode pass before every upload, so a file with a missing `moov atom` (the signature of a render interrupted mid-write) fails loudly here instead of silently reaching YouTube as a broken video.
 
@@ -253,12 +263,20 @@ Generated at runtime and never committed: `assets/`, `output/`, `assets_archive/
 ## Known limitations & lessons learned
 
 - **OAuth in "Testing" mode expires fast.** Until the Google Cloud OAuth consent screen is promoted to "Production," refresh tokens issued to this app's client expire every few days, even with `access_type=offline`. `InstalledAppFlow.run_local_server()` — the standard desktop OAuth flow — requires an interactive browser, so a headless/scheduled run has no way to recover from this on its own. The pipeline's response is intentionally conservative: detect the `invalid_grant` failure, stop before touching any files, and report that a human needs to re-authorize — it never retries blindly, regenerates content "to make progress," or archives anything until a real upload has succeeded.
-- **The publish step is intentionally never fully autonomous.** Every upload is forced to `privacyStatus: private` — a human always reviews before a video goes public. `upload_video.py` also only requests the narrow `youtube.upload` OAuth scope, not full account access.
+- **The publish step is intentionally never fully autonomous.** Every upload is forced to `privacyStatus: private` — a human always reviews before a video goes public. The OAuth token carries three scopes — `youtube.upload`, `youtube.readonly` and `yt-analytics.readonly` — and nothing that can delete or edit existing videos or touch the rest of the account.
+
+- **Facts are only as good as the research.** The renderer prints whatever the script says, so a wrong date or an unverified claim ends up on screen in a typeset document. The Content Agent is told to use real text only and the QA Agent checks stills for it, but there is no automated fact-check. Details that couldn't be confirmed are left out rather than softened.
+- **Edge/Chrome is a hard dependency.** Rendering needs a Chromium-based browser with WebGL; `CHROME_PATH` overrides discovery.
 
 ## Roadmap
 
 - Move scheduled runs off a local machine onto a small always-on server or CI runner — blocked on solving the OAuth-in-a-headless-environment problem above (likely: promote the app to Production, mint a long-lived refresh token once interactively, store it as an encrypted secret).
 - Containerize the pipeline (Dockerfile) once the above is settled.
+- More shot types (route maps, newspaper clippings, evidence boards) and a renderer smoke test in CI.
+
+## Credits
+
+[three.js](https://threejs.org) (MIT), [world-atlas](https://github.com/topojson/world-atlas) / Natural Earth (public domain), music: "Myst on the Moor" by Kevin MacLeod ([incompetech.com](https://incompetech.com)), licensed under Creative Commons By Attribution, archive photographs from Wikimedia Commons under their individual licenses — each video's description credits the images it uses.
 
 ## License
 
