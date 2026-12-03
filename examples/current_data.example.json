@@ -1,48 +1,78 @@
 {
-  "title": "Everyone On This Ship Vanished. Dinner Was Still Warm. #Shorts",
+  "title": "8 Letters Nobody Can Read",
   "language": "en-US",
-  "topic": "Example topic — replace with a real historical mystery before running the pipeline",
+  "topic": "The Shugborough Inscription",
+  "case_label": "CASE FILE 056",
   "scenes": [
     {
       "scene_id": 1,
-      "narration": "A ship was found drifting, fully intact. Every single person on board was gone. Nobody was ever found.",
-      "image_prompt": "A weathered wooden sailing ship drifting alone on a calm grey ocean at dawn, sails still set but no crew visible on deck, eerie stillness, shot on 35mm anamorphic lens, dramatic chiaroscuro lighting, volumetric fog, dark vignette, heavy depth of field, hyper-realistic, 8k resolution, historical archive footage style, grainy film stock look",
-      "sfx_tag": "[WIND]",
-      "camera_motion": "[ZOOM_IN]",
-      "visual_filter": "[VIGNETTE]"
+      "narration": "In the 1700s, eight letters were carved into an English garden. Nobody has ever been able to read them.",
+      "visual": {
+        "shot": "cipher",
+        "glyphs": "O U O S V A V V",
+        "sub": "D           M",
+        "surface": "stone",
+        "light": "sequence"
+      },
+      "sfx_tag": "[WIND]"
     },
     {
       "scene_id": 2,
-      "narration": "The Atlantic Ocean, 1872. A merchant ship called the Mary Celeste, ten people aboard, sails toward Genoa.",
-      "image_prompt": "A 19th century merchant sailing ship's deck at sea under an overcast sky, ropes and rigging in sharp detail, quiet unease, shot on 35mm anamorphic lens, dramatic chiaroscuro lighting, volumetric fog, dark vignette, heavy depth of field, hyper-realistic, 8k resolution, historical archive footage style, grainy film stock look",
-      "sfx_tag": "[DRONE]",
-      "camera_motion": "[PAN_RIGHT]",
-      "visual_filter": "[FILM_GRAIN]"
+      "narration": "Shugborough Hall, Staffordshire. Beneath a stone relief of shepherds at a tomb: O, U, O, S, V, A, V, V. A D and an M frame them.",
+      "visual": {
+        "shot": "photo",
+        "query": "Shepherd's Monument Shugborough",
+        "caption": "Shepherd's Monument",
+        "year": "Shugborough, c. 1748",
+        "focus": [0.5, 0.55]
+      },
+      "sfx_tag": "[DRONE]"
     },
     {
       "scene_id": 3,
-      "narration": "A rescue crew boards her weeks later. The cargo is untouched. The last log entry is ten days old.",
-      "image_prompt": "A dim ship's captain quarters with an open logbook on a wooden desk, a swinging oil lamp casting long shadows, tense stillness, shot on 35mm anamorphic lens, dramatic chiaroscuro lighting, volumetric fog, dark vignette, heavy depth of field, hyper-realistic, 8k resolution, historical archive footage style, grainy film stock look",
-      "sfx_tag": "[HEARTBEAT]",
-      "camera_motion": "[TILT_DOWN]",
-      "visual_filter": "[COLD]"
+      "narration": "Charles Darwin tried to solve it. So did Charles Dickens. Codebreakers at Bletchley Park failed too. Every answer collapsed.",
+      "visual": {
+        "shot": "list",
+        "items": [
+          { "name": "Charles Darwin", "note": "Naturalist. Visited the monument. No answer.", "cue": "Darwin", "mark": "strike", "mark_cue": "collapsed" },
+          { "name": "Charles Dickens", "note": "Novelist. Tried, gave up.", "cue": "Dickens", "mark": "strike", "mark_cue": "collapsed" },
+          { "name": "Bletchley Park", "note": "WWII codebreakers. 2004 attempt failed.", "cue": "Bletchley", "mark": "strike", "mark_cue": "collapsed" }
+        ]
+      },
+      "sfx_tag": "[CLOCK_TICK]"
     },
     {
       "scene_id": 4,
-      "narration": "One lifeboat was missing. But the crew's meals were still on the table, untouched, as if abandoned mid-bite.",
-      "image_prompt": "A ship's mess table set with untouched plates of food and overturned chairs, an empty room frozen in time, unsettling detail, shot on 35mm anamorphic lens, dramatic chiaroscuro lighting, volumetric fog, dark vignette, heavy depth of field, hyper-realistic, 8k resolution, historical archive footage style, grainy film stock look",
-      "sfx_tag": "[GLITCH]",
-      "camera_motion": "[SHAKE]",
-      "visual_filter": "[VIGNETTE]",
+      "narration": "Some say it points to the Holy Grail. Others, a secret Templar bloodline. **Nobody has ever proved a single answer.**",
+      "visual": {
+        "shot": "document",
+        "kind": "report",
+        "heading": "Shugborough inscription - theories on file",
+        "date": "Ref. OUOSVAVV / DM",
+        "lines": [
+          "1. Location of the Holy Grail, encoded by a secret order.",
+          "2. A Templar bloodline, hidden in the initials.",
+          "3. A love note from a widower to his late wife.",
+          "Verification: none. No theory has been proved."
+        ],
+        "highlight": "No theory has been proved.",
+        "highlight_cue": "Nobody",
+        "stamp": "UNPROVEN",
+        "stamp_cue": "answer"
+      },
+      "transition": "flash",
+      "sfx_tag": ["[DRONE]", "[HEARTBEAT]"],
       "tts_rate": "-10%"
     },
     {
       "scene_id": 5,
-      "narration": "No wreckage. No struggle. No bodies were ever recovered. Where do you think the crew of the Mary Celeste went?",
-      "image_prompt": "A wide shot of an empty ghost ship deck at dusk on a still ocean, vast silent horizon, haunting solitude, shot on 35mm anamorphic lens, dramatic chiaroscuro lighting, volumetric fog, dark vignette, heavy depth of field, hyper-realistic, 8k resolution, historical archive footage style, grainy film stock look",
+      "narration": "Eight letters. Over two hundred and fifty years. Still unsolved. The monument still stands in that garden. What do you think they say?",
+      "visual": {
+        "shot": "question",
+        "kicker": "250+ years. Unsolved.",
+        "text": "What do you think they say?"
+      },
       "sfx_tag": "[BELL]",
-      "camera_motion": "[ZOOM_OUT]",
-      "visual_filter": "[FILM_GRAIN]",
       "tts_rate": "-8%"
     }
   ]

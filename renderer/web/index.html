@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>renderer</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; background: #000; overflow: hidden; }
+  canvas { display: block; }
+  /* force the system fonts to be resolved before the first frame */
+  .fontwarm { position: absolute; left: -9999px; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "/renderer/node_modules/three/build/three.module.js",
+    "three/addons/": "/renderer/node_modules/three/examples/jsm/"
+  }
+}
+</script>
+<script src="/renderer/node_modules/topojson-client/dist/topojson-client.min.js"></script>
+</head>
+<body>
+<div class="fontwarm">
+  <span style="font-family:'Baskerville Old Face'">Aa</span>
+  <span style="font-family:Bahnschrift;font-weight:700">Aa</span>
+  <span style="font-family:'Courier New'">Aa</span>
+</div>
+<script type="module" src="./main.js"></script>
+</body>
+</html>
